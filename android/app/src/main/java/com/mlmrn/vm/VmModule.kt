@@ -24,6 +24,10 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     @Volatile
     private var agentProcess: Process? = null
 
+    /** True when the live agent was started with stdin/stdout wired up. */
+    @Volatile
+    private var agentPiped: Boolean = false
+
     companion object {
         const val EVENT_PROGRESS = "VmInstallProgress"
         const val EVENT_AGENT_STDOUT = "VmAgentStdout"
@@ -101,7 +105,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
                     return@Thread
                 }
-                if (agentProcess?.isAlive == true) {
+                if (agentProcess?.isAlive == true && !agentPiped) {
                     promise.resolve(
                         Arguments.createMap().apply {
                             putBoolean("running", true)
@@ -110,9 +114,21 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     )
                     return@Thread
                 }
+                // Replace a piped (ACP) instance: only one process may own the
+                // agent's config state.
+                agentProcess?.let { old ->
+                    old.destroy()
+                    if (!old.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        old.destroyForcibly()
+                    }
+                }
+                agentProcess = null
+                agentPiped = false
+
                 VmForegroundService.start(reactContext, "Agent is running")
                 val process = runner.startDetached(command, paths.agentLog)
                 agentProcess = process
+                agentPiped = false
                 promise.resolve(
                     Arguments.createMap().apply {
                         putBoolean("running", true)
@@ -137,7 +153,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
                     return@Thread
                 }
-                if (agentProcess?.isAlive == true) {
+                if (agentProcess?.isAlive == true && agentPiped) {
                     promise.resolve(
                         Arguments.createMap().apply {
                             putBoolean("running", true)
@@ -146,10 +162,21 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     )
                     return@Thread
                 }
+                // A previously started instance (e.g. gateway mode) owns the
+                // config state and is not wired to our pipes: replace it.
+                agentProcess?.let { old ->
+                    old.destroy()
+                    if (!old.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        old.destroyForcibly()
+                    }
+                }
+                agentProcess = null
+                agentPiped = false
 
                 VmForegroundService.start(reactContext, "Agent is running")
                 val process = runner.startWithPipes(command, paths.agentLog)
                 agentProcess = process
+                agentPiped = true
 
                 Thread {
                     try {
@@ -211,6 +238,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     }
                 }
                 agentProcess = null
+                agentPiped = false
                 VmForegroundService.stop(reactContext)
                 promise.resolve(
                     Arguments.createMap().apply {
@@ -244,6 +272,38 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 )
             } catch (error: Throwable) {
                 promise.reject("VM_LOG_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
+    /**
+     * Unpack assets/vm/web.tgz into the guest at /root/.zeroclaw/web.
+     *
+     * The gateway serves the dashboard from that directory
+     * (`gateway.web_dist_dir`), so restyling it is a file copy, not a rebuild.
+     */
+    @ReactMethod
+    fun installWebAssets(promise: Promise) {
+        Thread {
+            try {
+                val target = File(paths.rootfs, "root/.zeroclaw/web")
+                target.mkdirs()
+                val stream = try {
+                    reactContext.assets.open("vm/web.tgz")
+                } catch (_: Throwable) {
+                    promise.resolve(false)
+                    return@Thread
+                }
+                stream.use { raw ->
+                    java.io.BufferedInputStream(raw, 128 * 1024).use { buffered ->
+                        java.util.zip.GZIPInputStream(buffered, 128 * 1024).use { gzip ->
+                            TarExtractor.extract(gzip, target)
+                        }
+                    }
+                }
+                promise.resolve(File(target, "index.html").exists())
+            } catch (error: Throwable) {
+                promise.reject("VM_WEB_ASSETS_FAILED", error.message, error)
             }
         }.start()
     }

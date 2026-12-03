@@ -136,6 +136,11 @@ export class AcpClient {
       }
       const timer = setTimeout(() => {
         this.pending.delete(id)
+        // A timed-out handshake usually means the transport is dead (stale
+        // agent process, closed pipe). Drop it so the next call reconnects.
+        if (!this.socket) {
+          this.rejectAll(new Error('ACP transport lost'))
+        }
         reject(new Error(`ACP request timed out: ${method}`))
       }, timeout)
       this.pending.set(id, { resolve, reject, timer })

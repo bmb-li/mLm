@@ -161,26 +161,37 @@ export class TCPServer {
       })
 
       return new Promise((resolve, reject) => {
+        let settled = false
+
+        const fail = (error: Error) => {
+          // Never leave a half-started server flagged as running: the old
+          // "2s and call it started" fallback made every later start() a no-op
+          // even though nothing was listening.
+          this.isRunningValue = false
+          this.addLog(`Server error: ${error.message}`)
+          try { this.server?.close?.() } catch {}
+          this.server = null
+          if (!settled) {
+            settled = true
+            reject(error)
+          }
+        }
+
+        this.server.on('error', fail)
+
         this.server.listen({ port: this.port, host: this.bindHost }, () => {
+          if (settled) return
+          settled = true
           this.isRunningValue = true
           this.detectLocalIP()
-          this.addLog(`Server started on port ${this.port}`)
+          this.addLog(`Server started on ${this.bindHost}:${this.port}`)
           resolve(this.getStatus())
         })
 
-        this.server.on('error', (error: Error) => {
-          this.addLog(`Server error: ${error.message}`)
-          reject(error)
-        })
-
+        // Safety net: report a timeout instead of pretending to be up.
         setTimeout(() => {
-          if (!this.isRunningValue) {
-            this.isRunningValue = true
-            this.detectLocalIP()
-            this.addLog(`Server started (fallback) on port ${this.port}`)
-            resolve(this.getStatus())
-          }
-        }, 2000)
+          if (!settled) fail(new Error('listen timed out'))
+        }, 8000)
       })
     } catch (error) {
       this.addLog(`Start failed: ${error instanceof Error ? error.message : 'unknown'}`)

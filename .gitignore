@@ -29,5 +29,6 @@ android/app/src/main/res/drawable-*/
 
 # Embedded VM: the rootfs tarball (~30 MB) is fetched by scripts/fetch-vm-assets.sh
 android/app/src/main/assets/vm/rootfs.tgz
+android/app/src/main/assets/vm/web.tgz
 android/app/src/main/assets/vm/*.part
 android/app/src/main/assets/vm/zeroclaw

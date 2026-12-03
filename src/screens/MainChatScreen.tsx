@@ -13,6 +13,8 @@ import CompletionParamsModal from '../components/CompletionParamsModal'
 import { useModelContext } from '../contexts/ModelContext'
 import { useLlm } from '../contexts/LlmContext'
 import ProviderManagerModal from '../components/ProviderManagerModal'
+import ModeSwitcher from '../components/ModeSwitcher'
+import AgentWebPanel from '../components/AgentWebPanel'
 import { useStoredCompletionParams, useStoredTTSParams } from '../hooks/useStoredSetting'
 import { useTtsEngine, useTtsAutoSpeak, useTtsSpeed, useTtsVoice, useStoredCustomModels } from '../hooks/useStoredSetting'
 import Speech from '@mhpdev/react-native-speech'
@@ -231,7 +233,13 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   const [showProviders, setShowProviders] = useState(false)
   // A backend is usable when either a local model is loaded or a remote
   // provider is configured; agent mode is wired up later.
-  const hasBackend = llmMode === 'local' ? !!activeModelName : llmMode === 'remote' ? !!llmClient : false
+  // Local chat and agent conversations are separate histories: the agent keeps
+  // its own sessions, so switching modes must not mix the two transcripts.
+  const messagesRef = useRef<ChatMessage[]>([])
+  const scopedMessagesRef = useRef<Record<string, ChatMessage[]>>({})
+  const prevModeRef = useRef<string>(llmMode)
+
+  const hasBackend = llmMode === 'local' ? !!activeModelName : !!llmClient
   const { value: customModels } = useStoredCustomModels()
   const { value: completionParams, setValue: setCompletionParams } = useStoredCompletionParams()
   const { value: ttsParams } = useStoredTTSParams()
@@ -327,6 +335,19 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   useEffect(() => {
     setIsReadOnly(!hasBackend)
   }, [hasBackend])
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  useEffect(() => {
+    const previous = prevModeRef.current
+    if (previous === llmMode) return
+    scopedMessagesRef.current[previous] = messagesRef.current
+    prevModeRef.current = llmMode
+    setMessages(scopedMessagesRef.current[llmMode] || [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [llmMode])
 
   const handleLoadConversation = (conv: Conversation) => {
     currentConvIdRef.current = conv.id
@@ -549,7 +570,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     }
 
     throw new Error('Unknown message type: ' + msg.type)
-  }, [context])
+  }, [llmClient])
 
   const handleAppSave = useCallback(async (type: 'replace' | 'create', name: string, htmlCode: string) => {
     try {
@@ -747,7 +768,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setIsStreaming(false)
     }
-  }, [context, messages, completionParams])
+  }, [llmClient, messages, completionParams])
 
   // Simple mode: single completion, extract htmlCode for preview
   const handleSimpleModeCompletion = useCallback(async (
@@ -825,7 +846,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setIsStreaming(false)
     }
-  }, [context, messages, completionParams])
+  }, [llmClient, messages, completionParams])
 
   const handleSend = useCallback(async (mediaOverride?: typeof pendingMedia) => {
     const text = inputText.trim()
@@ -1087,7 +1108,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setIsStreaming(false)
     }
-  }, [inputText, isStreaming, context, messages, completionParams, searchEnabled, searchEngine, ttsEngine, ttsAutoSpeak, ttsSpeed, isAppMode, pendingAppCode])
+  }, [inputText, isStreaming, llmClient, messages, completionParams, searchEnabled, searchEngine, ttsEngine, ttsAutoSpeak, ttsSpeed, isAppMode, pendingAppCode])
 
   const handleStopRecording = useCallback(async () => {
     if (!recordingRef.current) { setIsRecording(false); return }
@@ -1155,7 +1176,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setIsStreaming(false)
     }
-  }, [context, messages, completionParams])
+  }, [llmClient, messages, completionParams])
 
   const toggleReasoning = (id: string) => {
     setExpandedReasoning(prev => {
@@ -1478,7 +1499,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     } finally {
       setIsStreaming(false)
     }
-  }, [context, messages, completionParams, ttsEngine, ttsAutoSpeak, ttsSpeed, isAppMode, startAppModeCompletion])
+  }, [llmClient, messages, completionParams, ttsEngine, ttsAutoSpeak, ttsSpeed, isAppMode, startAppModeCompletion])
 
   const renderMessage = ({ item }: { item: ChatMessage }) => {
     const isUser = item.role === 'user'
@@ -1695,6 +1716,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
             <Text style={{ fontSize: 22 }}>🦙</Text>
           </View>
         }
+        centerComponent={<ModeSwitcher />}
         rightButtons={
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity
@@ -1712,6 +1734,10 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           </View>
         }
       />
+      {llmMode === 'agent' ? (
+        <AgentWebPanel />
+      ) : (
+      <>
       <ModelSelectorBar
         activeModelName={activeModelName}
         onPress={() => navigation.navigate('ModelTab')}
@@ -1838,7 +1864,10 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
               )}
             </View>
           ) : (
-            !isModelReady && !isReadOnly ? (
+            // Only block the list when the LOCAL backend is selected: remote and
+            // agent modes never load a llama.rn model, and this placeholder used
+            // to hide every message in those modes.
+            llmMode === 'local' && !isModelReady && !isReadOnly ? (
               <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 32 }}>
                 <Text style={{ color: colors.textSecondary, fontSize: 16, textAlign: 'center' }}>{t.chat.noModelSelected}</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 14, textAlign: 'center', marginTop: 8 }}>{t.app.tagline}</Text>
@@ -2029,6 +2058,8 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           </View>
         </View>
       </KeyboardAvoidingView>
+      </>
+      )}
       <CompletionParamsModal visible={showCompletionParams} onClose={() => setShowCompletionParams(false)} onSave={setCompletionParams} />
 
       {actionMenuMsg !== null && (

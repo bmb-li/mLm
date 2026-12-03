@@ -27,6 +27,7 @@ interface NativeVmModule {
   getAgentLog(lines: number): Promise<{ log: string }>
   writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
   readGuestFile(relativePath: string): Promise<string | null>
+  installWebAssets(): Promise<boolean>
 }
 
 function getModule(): NativeVmModule | null {
@@ -133,6 +134,17 @@ export async function writeVmFile(
   try {
     await module.writeGuestFile(relativePath, content, executable)
     return true
+  } catch {
+    return false
+  }
+}
+
+/** Unpack the bundled agent dashboard build inside the guest. */
+export async function installWebAssets(): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.installWebAssets()
   } catch {
     return false
   }

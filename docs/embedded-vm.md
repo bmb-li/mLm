@@ -77,3 +77,17 @@ but it is not on the default path.
 | `apt-get update` pulls ~210 MB of indexes | The rootfs grows from ~297 MB to ~500 MB after the first update; worth a "clean" action later |
 
 Verified end to end on device: install → `uname -a` shows `6.8.0-PRoot-mLm`, `id -u` is 0, `apt-get update` + `apt-get install -y curl git` succeed, `git --version` works and an HTTPS request returns 200 from inside the guest.
+
+## Agent transport notes (device-validated)
+
+- `zeroclaw acp` speaks **newline-delimited JSON-RPC** on stdio (confirmed in
+  `crates/zeroclaw-channels/src/orchestrator/acp_server.rs`: `read_line`).
+- Only **one** ZeroClaw process may own `/root/.zeroclaw/data`. A leftover
+  process from a previous app run blocks the next start with
+  "Cannot run `zeroclaw acp` while another ZeroClaw process owns the config
+  state", so the native bridge now replaces a non-piped agent instance instead
+  of reusing it.
+- Release binaries ship **without the web dashboard**: `GET /` answers
+  "Web dashboard not available...". The embedded dashboard is only present in a
+  source build with `web/dist`, so mLm drives the agent over ACP rather than a
+  WebView.

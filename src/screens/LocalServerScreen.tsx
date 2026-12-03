@@ -6,7 +6,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import AppHeader from '../components/AppHeader'
 import SettingsSection from '../components/SettingsSection'
-import { useLocalServer } from '../hooks/useLocalServer'
+import { useServer } from '../contexts/ServerContext'
 
 const AUTO_SERVER_KEY = '@llama_auto_start_server'
 
@@ -18,7 +18,7 @@ export default function LocalServerScreen() {
   const { theme } = useTheme()
   const { t } = useI18n()
   const colors = theme.colors
-  const { state, startServer, stopServer, activeModel, modelSpeed, setToolCallingEnabled, serverSettings, setBindMode, regenerateApiKey } = useLocalServer()
+  const { state, startServer, stopServer, activeModel, modelSpeed, setToolCallingEnabled, serverSettings, setBindMode, regenerateApiKey } = useServer()
   const [keepAwake, setKeepAwake] = useState(false)
   const [autoStart, setAutoStart] = useState(false)
 

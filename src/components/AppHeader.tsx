@@ -8,6 +8,8 @@ type AppHeaderProps = {
   showBackButton?: boolean
   onBackPress?: () => void
   rightButtons?: React.ReactNode
+  /** Rendered in the middle of the bar, replacing the title text. */
+  centerComponent?: React.ReactNode
   leftComponent?: React.ReactNode
   transparent?: boolean
 }
@@ -17,6 +19,7 @@ export default function AppHeader({
   showBackButton = false,
   onBackPress,
   rightButtons,
+  centerComponent,
   leftComponent,
   transparent = false,
 }: AppHeaderProps) {
@@ -57,11 +60,21 @@ export default function AppHeader({
             <Text style={[styles.logo]}>
               🦙
             </Text>
-            <Text style={[styles.title, { color: textColor }]} numberOfLines={1}>
-              {title}
-            </Text>
+            {!centerComponent && (
+              <Text style={[styles.title, { color: textColor }]} numberOfLines={1}>
+                {title}
+              </Text>
+            )}
           </View>
         )}
+
+        {centerComponent ? (
+          // Absolutely positioned so the chips are centred on the bar itself,
+          // not in the leftover space between the left/right groups.
+          <View pointerEvents="box-none" style={styles.centerOverlay}>
+            <View style={styles.centerSection}>{centerComponent}</View>
+          </View>
+        ) : null}
 
         {rightButtons && (
           <View style={styles.rightSection}>
@@ -97,6 +110,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  centerOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backButton: {
     width: 36,

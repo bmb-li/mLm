@@ -4,7 +4,6 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import { useLlm } from '../contexts/LlmContext'
-import type { SelectionMode } from '../services/llm'
 
 type ModelSelectorBarProps = {
   activeModelName?: string | null
@@ -14,8 +13,6 @@ type ModelSelectorBarProps = {
   /** Opens the VM screen (agent lifecycle). */
   onOpenAgent?: () => void
 }
-
-const MODES: SelectionMode[] = ['local', 'remote', 'agent']
 
 export default function ModelSelectorBar({
   activeModelName,
@@ -27,23 +24,12 @@ export default function ModelSelectorBar({
   const { t } = useI18n()
   const {
     mode,
-    setMode,
     providers,
     activeProvider,
     activeLabel,
     activeModelId,
   } = useLlm()
   const colors = theme.colors
-
-  const modeLabel = (value: SelectionMode) => {
-    if (value === 'local') return t.llm.modeLocal
-    if (value === 'remote') return t.llm.modeRemote
-    return t.llm.modeAgent
-  }
-
-  const handleModePress = (value: SelectionMode) => {
-    setMode(value).catch(() => {})
-  }
 
   const displayName = mode === 'remote'
     ? (providers.length === 0
@@ -72,37 +58,6 @@ export default function ModelSelectorBar({
         { backgroundColor: colors.surface, borderBottomColor: colors.border },
       ]}
     >
-      <View style={styles.modeRow}>
-        {MODES.map(value => {
-          const active = mode === value
-          const disabled = false
-          return (
-            <TouchableOpacity
-              key={value}
-              style={[
-                styles.modeItem,
-                {
-                  backgroundColor: active ? colors.primary : 'transparent',
-                  borderColor: active ? colors.primary : colors.border,
-                  opacity: disabled ? 0.45 : 1,
-                },
-              ]}
-              onPress={() => handleModePress(value)}
-              activeOpacity={0.8}
-            >
-              <Text
-                style={[
-                  styles.modeText,
-                  { color: active ? '#fff' : colors.textSecondary },
-                ]}
-              >
-                {modeLabel(value)}
-              </Text>
-            </TouchableOpacity>
-          )
-        })}
-      </View>
-
       <TouchableOpacity
         style={styles.row}
         onPress={handleRowPress}
@@ -131,23 +86,6 @@ export default function ModelSelectorBar({
 const styles = StyleSheet.create({
   container: {
     borderBottomWidth: 1,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingTop: 8,
-  },
-  modeItem: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  modeText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
   row: {
     flexDirection: 'row',

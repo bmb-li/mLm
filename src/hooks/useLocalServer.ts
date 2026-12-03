@@ -12,6 +12,12 @@ import type {
 } from '../services/tcp/types'
 import { loadCustomModels, type CustomModel } from '../utils/storage'
 import {
+  createRemoteClient,
+  providerCapabilities,
+  resolveModel,
+} from '../services/llm'
+import { getActiveProvider, getActiveSelection } from '../services/llm/activeSelection'
+import {
   bindHostFor,
   generateApiKey,
   loadServerSettings,
@@ -132,6 +138,48 @@ export function useLocalServer() {
     onToken?: OnCompletionToken,
     modelId?: string,
   ): Promise<CompletionResult> => {
+    // The server is the door the in-VM agent walks through, so it must serve
+    // whichever backend the user picked. In remote/agent mode the local model is
+    // irrelevant and a remote provider answers instead.
+    const activeSelection = getActiveSelection()
+    if (activeSelection.mode !== 'local') {
+      const provider = getActiveProvider()
+      if (provider) {
+        const client = createRemoteClient({
+          provider,
+          model: resolveModel(provider, activeSelection.selection),
+          capabilities: providerCapabilities(provider),
+        })
+        serverRef.current?.addLog(`Serving via ${provider.name}`)
+        const result = await client.chat(
+          {
+            messages,
+            n_predict: settings?.n_predict,
+            temperature: settings?.temperature,
+            top_p: settings?.top_p,
+            stop: settings?.stop,
+            tools: settings?.tools,
+            tool_choice: settings?.tool_choice,
+            response_format: settings?.response_format,
+          },
+          delta => {
+            if (!onToken) return
+            onToken({
+              token: delta.token || '',
+              content: delta.content,
+              reasoning_content: delta.reasoning_content,
+            })
+          },
+        )
+        return {
+          content: result.text,
+          text: result.text,
+          reasoning_content: result.reasoning_content,
+          tool_calls: result.tool_calls,
+        } as CompletionResult
+      }
+    }
+
     const mc = modelContextRef.current
     let ctx = mc.context
 
@@ -338,7 +386,22 @@ export function useLocalServer() {
       server.setBindHost(bindHostFor(settings.bindMode))
 
       serverRef.current = server
-      const status = await server.start()
+      // A previous app instance can still hold the port for a moment after a
+      // fast restart; retry instead of surfacing EADDRINUSE.
+      let status
+      for (let attempt = 0; ; attempt++) {
+        try {
+          status = await server.start()
+          break
+        } catch (error: any) {
+          const message = String(error?.message || error)
+          if (attempt >= 2 || !/EADDRINUSE|address already in use/i.test(message)) {
+            throw error
+          }
+          server.addLog(`Port busy, retrying (${attempt + 1}/3)`)
+          await new Promise(resolve => setTimeout(resolve, 1500))
+        }
+      }
 
       statusIntervalRef.current = setInterval(() => {
         if (serverRef.current) {

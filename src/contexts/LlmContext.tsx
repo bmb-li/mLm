@@ -6,7 +6,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useModelContext } from './ModelContext'
+import { useServer } from './ServerContext'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
+import { setActiveSelection } from '../services/llm/activeSelection'
 import { AcpClient } from '../services/agent/AcpClient'
 import { createAgentClient } from '../services/agent/agentClient'
 import { createStdioSocket } from '../services/agent/stdioTransport'
@@ -57,6 +59,7 @@ const LlmContext = createContext<LlmState | null>(null)
 
 export function LlmProvider({ children }: { children: React.ReactNode }) {
   const { context, activeModelName, multimodalSupport } = useModelContext()
+  const server = useServer()
 
   const [ready, setReady] = useState(false)
   const [providers, setProviders] = useState<RemoteProvider[]>([])
@@ -89,22 +92,36 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     reload().catch(() => setReady(true))
   }, [reload])
 
+  // The TCP server reads this snapshot per request (it cannot use hooks).
+  useEffect(() => {
+    setActiveSelection({ mode: selection.mode, providers, selection })
+  }, [selection, providers])
+
   // Switching to agent mode is the user's "boot the VM" gesture: make sure the
   // agent runtime is actually running and pointed at this app's server.
   useEffect(() => {
     if (selection.mode !== 'agent') return
     let cancelled = false
-    ensureAgentRunning(activeModelName || 'default')
-      .then(result => {
-        if (!cancelled && result.reason === 'failed') {
-          console.warn('[llm] agent auto-start failed:', result.error)
+    void (async () => {
+      // The agent is a separate process, so it can only reach the model through
+      // the local API. Plain local chat never needs this. Start it on demand
+      // instead of asking the user to flip a switch on another tab.
+      if (!server.state.isRunning) {
+        try {
+          await server.startServer()
+        } catch (error: any) {
+          console.warn('[llm] could not start the local API server:', error?.message || error)
         }
-      })
-      .catch(() => {})
+      }
+      const result = await ensureAgentRunning(activeModelName || 'default')
+      if (!cancelled && result.reason === 'failed') {
+        console.warn('[llm] agent auto-start failed:', result.error)
+      }
+    })()
     return () => {
       cancelled = true
     }
-  }, [selection.mode, activeModelName])
+  }, [selection.mode, activeModelName, server.state.isRunning])
 
   const activeProvider = useMemo(() => {
     if (selection.mode !== 'remote') return null

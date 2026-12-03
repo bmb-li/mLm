@@ -18,6 +18,7 @@ import { ThemeProvider, useTheme } from './contexts/ThemeContext'
 import { I18nProvider } from './contexts/I18nContext'
 import { ModelProvider } from './contexts/ModelContext'
 import { LlmProvider } from './contexts/LlmContext'
+import { ServerProvider } from './contexts/ServerContext'
 import RootNavigator from './navigation/RootNavigator'
 
 toggleNativeLog(true)
@@ -70,9 +71,11 @@ function App() {
     <ThemeProvider>
       <I18nProvider>
         <ModelProvider>
-          <LlmProvider>
-            <AppContent />
-          </LlmProvider>
+          <ServerProvider>
+            <LlmProvider>
+              <AppContent />
+            </LlmProvider>
+          </ServerProvider>
         </ModelProvider>
       </I18nProvider>
     </ThemeProvider>

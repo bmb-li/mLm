@@ -145,6 +145,9 @@ export function createAgentClient(options: AgentClientOptions): LlmClient {
         })
         .catch(error => {
           unsubscribe()
+          // Reset so the next turn re-negotiates (the socket may have died).
+          sessionId = null
+          acp.disconnect()
           if (cancelled) return { text: state.text, content: state.text, interrupted: true }
           throw error
         })

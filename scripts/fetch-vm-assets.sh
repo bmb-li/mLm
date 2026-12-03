@@ -26,6 +26,7 @@ JNI_DIR="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
 ROOTFS_DIR="$ROOT/android/app/src/main/assets/vm"
 ROOTFS_FILE="$ROOTFS_DIR/rootfs.tgz"
 AGENT_FILE="$ROOTFS_DIR/zeroclaw"
+WEB_FILE="$ROOTFS_DIR/web.tgz"
 
 TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
 DEB_ARCH="aarch64"
@@ -114,18 +115,27 @@ fi
 
 if [ "$WITH_AGENT" = "1" ]; then
   echo "==> agent runtime (zeroclaw, musl static)"
-  if [ "$FORCE" = "0" ] && [ -s "$AGENT_FILE" ]; then
+  if [ "$FORCE" = "0" ] && [ -s "$AGENT_FILE" ] && [ -s "$WEB_FILE" ]; then
     log "already present: $(du -h "$AGENT_FILE" | cut -f1)"
   else
     log "downloading zeroclaw aarch64 musl (~35 MB)"
     curl -fL --retry 3 --retry-all-errors "$AGENT_URL" -o "$TMP_DIR/zeroclaw.tar.gz"
-    tar -xzf "$TMP_DIR/zeroclaw.tar.gz" -C "$TMP_DIR" zeroclaw 2>/dev/null \
-      || tar -xzf "$TMP_DIR/zeroclaw.tar.gz" -C "$TMP_DIR"
+    # The release archive also carries the prebuilt dashboard (web/dist), which
+    # the gateway serves from a directory (gateway.web_dist_dir). Shipping it as
+    # plain files means restyling needs no rebuild of the Rust binary.
+    tar -xzf "$TMP_DIR/zeroclaw.tar.gz" -C "$TMP_DIR"
     if [ -f "$TMP_DIR/zeroclaw" ]; then
       install -m 0755 "$TMP_DIR/zeroclaw" "$AGENT_FILE"
       log "installed: $(du -h "$AGENT_FILE" | cut -f1)"
     else
       echo "WARN: zeroclaw binary not found inside the release archive" >&2
+    fi
+    if [ -d "$TMP_DIR/web/dist" ]; then
+      rm -f "$WEB_FILE"
+      tar -czf "$WEB_FILE" -C "$TMP_DIR/web" dist
+      log "dashboard: $(du -h "$WEB_FILE" | cut -f1)"
+    else
+      echo "WARN: web/dist not present in the release archive" >&2
     fi
   fi
 else

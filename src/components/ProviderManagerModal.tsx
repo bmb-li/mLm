@@ -47,7 +47,7 @@ const emptyDraft = (): RemoteProvider => ({
 export default function ProviderManagerModal({ visible, onClose }: ProviderManagerModalProps) {
   const { theme } = useTheme()
   const { t } = useI18n()
-  const { providers, saveProvider, deleteProvider, selection } = useLlm()
+  const { providers, saveProvider, deleteProvider, selection, selectProvider } = useLlm()
   const colors = theme.colors
 
   const [draft, setDraft] = useState<RemoteProvider | null>(null)
@@ -133,18 +133,27 @@ export default function ProviderManagerModal({ visible, onClose }: ProviderManag
             key={provider.id}
             style={[styles.card, { borderColor: colors.border, backgroundColor: colors.background }]}
           >
-            <View style={styles.cardHeader}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>{provider.name}</Text>
-              {selection.providerId === provider.id && (
-                <Text style={[styles.badge, { color: colors.primary }]}>●</Text>
-              )}
-            </View>
-            <Text style={[styles.cardSub, { color: colors.textSecondary }]} numberOfLines={1}>
-              {provider.baseUrl}
-            </Text>
-            <Text style={[styles.cardSub, { color: colors.textSecondary }]} numberOfLines={1}>
-              {t.llm.model}: {provider.defaultModel || provider.models[0] || '-'} · {maskApiKey(provider.apiKey) || '-'}
-            </Text>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => {
+                selectProvider(provider.id, provider.defaultModel || provider.models[0])
+                  .then(onClose)
+                  .catch(() => {})
+              }}
+            >
+              <View style={styles.cardHeader}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>{provider.name}</Text>
+                {selection.providerId === provider.id && (
+                  <Text style={[styles.badge, { color: colors.primary }]}>●</Text>
+                )}
+              </View>
+              <Text style={[styles.cardSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                {provider.baseUrl}
+              </Text>
+              <Text style={[styles.cardSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                {t.llm.model}: {provider.defaultModel || provider.models[0] || '-'} · {maskApiKey(provider.apiKey) || '-'}
+              </Text>
+            </TouchableOpacity>
             <View style={styles.cardActions}>
               <TouchableOpacity onPress={() => startEdit(provider)} style={styles.linkBtn}>
                 <Text style={[styles.link, { color: colors.primary }]}>{t.llm.editProvider}</Text>

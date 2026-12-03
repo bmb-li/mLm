@@ -9,12 +9,13 @@
 import { loadServerSettings } from '../tcp/serverSettings'
 import {
   AGENT_CONFIG_PATH,
+  AGENT_WEB_DIST_DIR,
   DEFAULT_AGENT_PORT,
-  buildAgentStartCommand,
+  buildGatewayStartCommand,
   buildZeroclawConfig,
   mergeZeroclawConfig,
 } from './agentConfig'
-import { getVmStatus, isVmSupported, readVmFile, startAgentStdio, writeVmFile } from './VmBridge'
+import { getVmStatus, installWebAssets, isVmSupported, readVmFile, startVmProcess, writeVmFile } from './VmBridge'
 
 export const MLM_ENDPOINT = 'http://127.0.0.1:8889/v1/chat/completions'
 
@@ -34,9 +35,6 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
   if (!status.installed) {
     return { started: false, running: false, reason: 'not-installed' }
   }
-  if (status.agentRunning) {
-    return { started: false, running: true, reason: 'already-running' }
-  }
 
   try {
     const server = await loadServerSettings()
@@ -45,11 +43,23 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
       model: model || 'default',
       apiKey: server.apiKey,
       port: DEFAULT_AGENT_PORT,
+      // The embedded dashboard is loaded straight into a WebView, so the
+      // pairing handshake is skipped. The listener is loopback-only.
+      requirePairing: false,
+      webDistDir: AGENT_WEB_DIST_DIR,
     })
+    // The native side keeps this idempotent: it only restarts when the live
+    // process was not started with our pipes (e.g. an earlier gateway run).
     const existing = await readVmFile(AGENT_CONFIG_PATH)
     await writeVmFile(AGENT_CONFIG_PATH, mergeZeroclawConfig(existing, config))
-    await startAgentStdio(buildAgentStartCommand({ endpointUrl: MLM_ENDPOINT, model }))
-    return { started: true, running: true }
+    // The dashboard is plain static files on disk (gateway.web_dist_dir), so it
+    // can be restyled without rebuilding the Rust binary. Unpack the bundled
+    // build, then run the gateway and let the WebView talk to it.
+    await installWebAssets()
+    await startVmProcess(
+      buildGatewayStartCommand({ endpointUrl: MLM_ENDPOINT, model, port: DEFAULT_AGENT_PORT }),
+    )
+    return { started: !status.agentRunning, running: true }
   } catch (error: any) {
     return { started: false, running: false, reason: 'failed', error: error?.message || String(error) }
   }
