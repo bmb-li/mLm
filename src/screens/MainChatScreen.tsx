@@ -1716,6 +1716,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
         activeModelName={activeModelName}
         onPress={() => navigation.navigate('ModelTab')}
         onManageProviders={() => setShowProviders(true)}
+        onOpenAgent={() => navigation.navigate('Vm')}
       />
       <KeyboardAvoidingView
         style={{ flex: 1 }}

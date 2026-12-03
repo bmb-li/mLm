@@ -14,7 +14,7 @@
 
 import type { LLMMessage } from '../../utils/llmMessages'
 
-export type LlmMode = 'local' | 'remote'
+export type LlmMode = 'local' | 'remote' | 'agent'
 
 export type LlmTokenHandler = (delta: LlmDelta) => void
 

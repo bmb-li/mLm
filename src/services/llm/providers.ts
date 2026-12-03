@@ -12,7 +12,7 @@ import type { LlmCapabilities, LlmMode } from './types'
 export const PROVIDERS_KEY = '@llm_providers'
 export const SELECTION_KEY = '@llm_selection'
 
-export type SelectionMode = LlmMode | 'agent'
+export type SelectionMode = LlmMode
 
 export interface RemoteProvider {
   id: string

@@ -1,5 +1,5 @@
 import React from 'react'
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
@@ -11,6 +11,8 @@ type ModelSelectorBarProps = {
   onPress?: () => void
   /** Opens the provider manager; used when no remote provider exists yet. */
   onManageProviders?: () => void
+  /** Opens the VM screen (agent lifecycle). */
+  onOpenAgent?: () => void
 }
 
 const MODES: SelectionMode[] = ['local', 'remote', 'agent']
@@ -19,6 +21,7 @@ export default function ModelSelectorBar({
   activeModelName,
   onPress,
   onManageProviders,
+  onOpenAgent,
 }: ModelSelectorBarProps) {
   const { theme } = useTheme()
   const { t } = useI18n()
@@ -39,10 +42,6 @@ export default function ModelSelectorBar({
   }
 
   const handleModePress = (value: SelectionMode) => {
-    if (value === 'agent') {
-      Alert.alert(t.llm.modeAgent, t.llm.agentComingSoon)
-      return
-    }
     setMode(value).catch(() => {})
   }
 
@@ -50,15 +49,17 @@ export default function ModelSelectorBar({
     ? (providers.length === 0
         ? t.llm.noProviders
         : `${activeProvider?.name || ''} · ${activeModelId || ''}`.replace(/\s·\s$/, ''))
-    : (activeLabel || activeModelName || t.chat.noModelSelected)
+    : mode === 'agent'
+      ? `${t.llm.modeAgent} · ${t.vm.title}`
+      : (activeLabel || activeModelName || t.chat.noModelSelected)
 
   const handleRowPress = () => {
-    if (mode === 'remote' && providers.length === 0) {
+    if (mode === 'remote') {
       onManageProviders?.()
       return
     }
-    if (mode === 'remote') {
-      onManageProviders?.()
+    if (mode === 'agent') {
+      onOpenAgent?.()
       return
     }
     onPress?.()
@@ -74,7 +75,7 @@ export default function ModelSelectorBar({
       <View style={styles.modeRow}>
         {MODES.map(value => {
           const active = mode === value
-          const disabled = value === 'agent'
+          const disabled = false
           return (
             <TouchableOpacity
               key={value}
@@ -106,11 +107,11 @@ export default function ModelSelectorBar({
         style={styles.row}
         onPress={handleRowPress}
         activeOpacity={0.7}
-        disabled={!onPress && !onManageProviders}
+        disabled={!onPress && !onManageProviders && !onOpenAgent}
       >
         <View style={styles.content}>
           <Text style={[styles.label, { color: colors.textSecondary }]}>
-            {mode === 'remote' ? t.llm.providers : t.chat.activeModel}
+            {mode === 'remote' ? t.llm.providers : mode === 'agent' ? t.llm.modeAgent : t.chat.activeModel}
           </Text>
           <Text
             style={[styles.modelName, { color: colors.primary }]}
@@ -119,7 +120,7 @@ export default function ModelSelectorBar({
             {displayName}
           </Text>
         </View>
-        {(onPress || onManageProviders) && (
+        {(onPress || onManageProviders || onOpenAgent) && (
           <Text style={[styles.chevron, { color: colors.textSecondary }]}>›</Text>
         )}
       </TouchableOpacity>

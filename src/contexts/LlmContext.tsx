@@ -6,6 +6,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useModelContext } from './ModelContext'
+import { AcpClient } from '../services/agent/AcpClient'
+import { createAgentClient } from '../services/agent/agentClient'
+import {
+  DEFAULT_AGENT_SETTINGS,
+  loadAgentSettings,
+  type AgentSettings,
+} from '../services/agent/agentSettings'
 import {
   createLocalClient,
   createRemoteClient,
@@ -52,6 +59,8 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false)
   const [providers, setProviders] = useState<RemoteProvider[]>([])
   const [selection, setSelection] = useState<LlmSelection>({ ...DEFAULT_SELECTION })
+  const [agentSettings, setAgentSettings] = useState<AgentSettings>({ ...DEFAULT_AGENT_SETTINGS })
+  const acpRef = useRef<AcpClient | null>(null)
   const selectionRef = useRef(selection)
   selectionRef.current = selection
 
@@ -62,10 +71,15 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const reload = useCallback(async () => {
-    const [savedProviders, savedSelection] = await Promise.all([loadProviders(), loadSelection()])
+    const [savedProviders, savedSelection, savedAgent] = await Promise.all([
+      loadProviders(),
+      loadSelection(),
+      loadAgentSettings(),
+    ])
     setProviders(savedProviders)
     setSelection(savedSelection)
     selectionRef.current = savedSelection
+    setAgentSettings(savedAgent)
     setReady(true)
   }, [])
 
@@ -88,14 +102,28 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
         capabilities: providerCapabilities(activeProvider),
       })
     }
-    if (selection.mode === 'agent') return null
+    if (selection.mode === 'agent') {
+      // One socket per endpoint; the client keeps the ACP session id, so it
+      // must stay stable across renders.
+      if (!acpRef.current) {
+        acpRef.current = new AcpClient({
+          url: agentSettings.url,
+          token: agentSettings.token,
+        })
+      }
+      return createAgentClient({
+        acp: acpRef.current,
+        cwd: agentSettings.cwd,
+        label: 'Agent',
+      })
+    }
     if (!context) return null
     return createLocalClient({
       context,
       modelName: activeModelName,
       vision: !!multimodalSupport?.vision,
     })
-  }, [selection, activeProvider, context, activeModelName, multimodalSupport])
+  }, [selection, activeProvider, context, activeModelName, multimodalSupport, agentSettings])
 
   const setMode = useCallback(async (mode: SelectionMode) => {
     const current = selectionRef.current

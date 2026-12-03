@@ -15,9 +15,12 @@ import SettingsSection from '../components/SettingsSection'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import {
+  AGENT_CONFIG_PATH,
   buildAgentStartCommand,
   buildSelfCheckCommand,
+  buildZeroclawConfig,
 } from '../services/vm/agentConfig'
+import { useLlm } from '../contexts/LlmContext'
 import {
   getVmStatus,
   installVm,
@@ -27,12 +30,14 @@ import {
   startVmProcess,
   stopVmProcess,
   subscribeVmProgress,
+  writeVmFile,
 } from '../services/vm/VmBridge'
 import type { VmStatus } from '../services/vm/types'
 
 export default function VmScreen() {
   const { theme } = useTheme()
   const { t } = useI18n()
+  const { activeModelId } = useLlm()
   const colors = theme.colors
 
   const [status, setStatus] = useState<VmStatus | null>(null)
@@ -82,9 +87,17 @@ export default function VmScreen() {
     setBusy('start')
     setMessage(null)
     try {
+      const model = activeModelId || 'default'
+      // Point the agent back at mLm's own OpenAI-compatible server so the
+      // local/remote switch keeps working without touching VM config.
+      const config = buildZeroclawConfig({
+        endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
+        model,
+      })
+      await writeVmFile(AGENT_CONFIG_PATH, config)
       await startVmProcess(buildAgentStartCommand({
         endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
-        model: 'default',
+        model,
       }))
       await refresh()
       setMessage({ kind: 'ok', text: t.vm.running })
@@ -93,7 +106,7 @@ export default function VmScreen() {
     } finally {
       setBusy(null)
     }
-  }, [refresh, t])
+  }, [activeModelId, refresh, t])
 
   const handleStop = useCallback(async () => {
     setBusy('stop')
