@@ -55,6 +55,10 @@ export function useLocalServer() {
   const [modelSpeed, setModelSpeed] = useState<ModelSpeed | null>(null)
 
   const serverRef = useRef<TCPServer | null>(null)
+  // Two callers can ask for a start at the same time (auto-start on launch and
+  // the agent-mode boot). Binding the same port twice always fails, so share
+  // one in-flight promise instead.
+  const startInFlightRef = useRef<Promise<void> | null>(null)
   const statusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const activeModelRef = useRef<{ name: string; path: string } | null>(null)
   const modelContext = useModelContext()
@@ -366,6 +370,10 @@ export function useLocalServer() {
   }, [])
 
   const startServer = useCallback(async () => {
+    if (startInFlightRef.current) return startInFlightRef.current
+    // Already listening: a second bind on the same port would fail.
+    if (serverRef.current?.getStatus().isRunning) return
+    const run = (async () => {
     setState(prev => ({ ...prev, isLoading: true }))
     setModelSpeed(null)
 
@@ -431,6 +439,13 @@ export function useLocalServer() {
       }
       setState(prev => ({ ...prev, isLoading: false }))
       throw error
+    }
+    })()
+    startInFlightRef.current = run
+    try {
+      return await run
+    } finally {
+      startInFlightRef.current = null
     }
   }, [generateCompletion, generateEmbedding, listModels, getModelInfo, loadModel, unloadModel, getActiveModel, serverSettings])
 
