@@ -59,6 +59,20 @@ export function buildZeroclawConfig(input: ZeroclawConfigInput): string {
   return lines.join('\n')
 }
 
+/**
+ * Append the generated block to an existing config without duplicating it.
+ *
+ * `zeroclaw config init` writes a full config on first run; we only own the
+ * `custom.mlm` provider and the `main` agent, so an existing block is left
+ * alone (the user may have edited it) and a missing one is added.
+ */
+export function mergeZeroclawConfig(existing: string | null | undefined, block: string): string {
+  const current = existing || ''
+  if (current.includes('[providers.models.custom.mlm]')) return current
+  if (!current.trim()) return block
+  return `${current.trimEnd()}\n\n${block}`
+}
+
 export interface AgentStartCommandInput {
   /** Completions URL the agent should use. */
   endpointUrl: string
@@ -73,14 +87,29 @@ export interface AgentStartCommandInput {
 /**
  * Command line used to start the agent runtime inside the guest.
  *
- * `daemon --gateway` is what upstream documents for running the gateway; the
- * model/endpoint are read from the generated config file, so nothing secret is
- * passed on the command line.
+ * `zeroclaw acp` runs an ACP (JSON-RPC 2.0) server over stdin/stdout — no port,
+ * no pairing handshake, and only this process can talk to it. The model and
+ * endpoint come from the generated config file, so nothing secret lands on the
+ * command line.
  */
 export function buildAgentStartCommand(input: AgentStartCommandInput): string {
   const binary = input.binary || AGENT_BINARY
+  return `${binary} acp`
+}
+
+/**
+ * Alternative transport: run the HTTP gateway and talk ACP over WebSocket.
+ * Kept for debugging and for clients that need a TCP endpoint.
+ */
+export function buildGatewayStartCommand(input: AgentStartCommandInput): string {
+  const binary = input.binary || AGENT_BINARY
   const port = input.port ?? DEFAULT_AGENT_PORT
-  return `${binary} daemon --gateway --port ${port}`
+  return `${binary} gateway start --port ${port}`
+}
+
+/** Reads the pairing code the gateway requires before it accepts ACP clients. */
+export function buildPaircodeCommand(port: number = DEFAULT_AGENT_PORT): string {
+  return `${AGENT_BINARY} gateway get-paircode --port ${port}`
 }
 
 /** Minimal self-check used by the VM screen before declaring success. */

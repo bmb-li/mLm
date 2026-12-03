@@ -9,6 +9,7 @@ import { useModelContext } from './ModelContext'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import { AcpClient } from '../services/agent/AcpClient'
 import { createAgentClient } from '../services/agent/agentClient'
+import { createStdioSocket } from '../services/agent/stdioTransport'
 import {
   DEFAULT_AGENT_SETTINGS,
   loadAgentSettings,
@@ -127,6 +128,11 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
         acpRef.current = new AcpClient({
           url: agentSettings.url,
           token: agentSettings.token,
+          // ACP rides on the agent process' stdio; the gateway WebSocket is
+          // only used when a custom URL is configured.
+          socketFactory: agentSettings.url.startsWith('ws://127.0.0.1')
+            ? createStdioSocket
+            : undefined,
         })
       }
       return createAgentClient({

@@ -1,9 +1,12 @@
 import {
   AGENT_BINARY,
   buildAgentStartCommand,
+  buildGatewayStartCommand,
   buildHealthCheckCommand,
+  buildPaircodeCommand,
   buildSelfCheckCommand,
   buildZeroclawConfig,
+  mergeZeroclawConfig,
   tomlString,
 } from '../services/vm/agentConfig'
 
@@ -62,22 +65,30 @@ describe('buildZeroclawConfig', () => {
 })
 
 describe('buildAgentStartCommand', () => {
-  it('starts the gateway daemon on the default port', () => {
+  it('runs the ACP server over stdio (no port, no pairing)', () => {
     const command = buildAgentStartCommand({
       endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
       model: 'm',
     })
-    expect(command).toBe(`${AGENT_BINARY} daemon --gateway --port 42617`)
+    expect(command).toBe(`${AGENT_BINARY} acp`)
   })
 
-  it('accepts a custom binary and port', () => {
+  it('accepts a custom binary', () => {
     const command = buildAgentStartCommand({
       endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
       model: 'm',
       binary: '/opt/zc',
+    })
+    expect(command).toBe('/opt/zc acp')
+  })
+
+  it('still exposes the gateway transport for debugging', () => {
+    const command = buildGatewayStartCommand({
+      endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
+      model: 'm',
       port: 1234,
     })
-    expect(command).toBe('/opt/zc daemon --gateway --port 1234')
+    expect(command).toBe(`${AGENT_BINARY} gateway start --port 1234`)
   })
 
   it('never leaks the api key into the command line', () => {
@@ -97,8 +108,31 @@ describe('self check and health commands', () => {
     expect(command).toContain('command -v apt-get')
   })
 
+  it('reads the gateway pairing code', () => {
+    expect(buildPaircodeCommand()).toBe(`${AGENT_BINARY} gateway get-paircode --port 42617`)
+  })
+
   it('probes the gateway health endpoint', () => {
     expect(buildHealthCheckCommand()).toContain('http://127.0.0.1:42617/health')
     expect(buildHealthCheckCommand(9999)).toContain('http://127.0.0.1:9999/health')
+  })
+})
+describe('mergeZeroclawConfig', () => {
+  const block = '[providers.models.custom.mlm]\nuri = "x"\n'
+
+  it('returns the block when there is no existing config', () => {
+    expect(mergeZeroclawConfig(null, block)).toBe(block)
+    expect(mergeZeroclawConfig('', block)).toBe(block)
+  })
+
+  it('appends to an unrelated config', () => {
+    const merged = mergeZeroclawConfig('[gateway]\nport = 1\n', block)
+    expect(merged).toContain('[gateway]')
+    expect(merged).toContain('[providers.models.custom.mlm]')
+  })
+
+  it('does not duplicate an existing mlm block', () => {
+    const once = mergeZeroclawConfig('', block)
+    expect(mergeZeroclawConfig(once, block)).toBe(once)
   })
 })

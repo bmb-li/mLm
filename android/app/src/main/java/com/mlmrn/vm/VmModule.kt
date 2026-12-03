@@ -26,6 +26,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
 
     companion object {
         const val EVENT_PROGRESS = "VmInstallProgress"
+        const val EVENT_AGENT_STDOUT = "VmAgentStdout"
     }
 
     override fun getName(): String = "VmModule"
@@ -124,6 +125,80 @@ class VmModule(private val reactContext: ReactApplicationContext) :
         }.start()
     }
 
+    /**
+     * Start the agent in ACP-stdio mode: stdout carries JSON-RPC, stdin is used
+     * for requests, stderr goes to the log file.
+     */
+    @ReactMethod
+    fun startAgentStdio(command: String, promise: Promise) {
+        Thread {
+            try {
+                if (!paths.isInstalled()) {
+                    promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
+                    return@Thread
+                }
+                if (agentProcess?.isAlive == true) {
+                    promise.resolve(
+                        Arguments.createMap().apply {
+                            putBoolean("running", true)
+                            putInt("pid", 0)
+                        },
+                    )
+                    return@Thread
+                }
+
+                VmForegroundService.start(reactContext, "Agent is running")
+                val process = runner.startWithPipes(command, paths.agentLog)
+                agentProcess = process
+
+                Thread {
+                    try {
+                        java.io.BufferedReader(java.io.InputStreamReader(process.inputStream)).use { reader ->
+                            var line = reader.readLine()
+                            while (line != null) {
+                                reactContext.emitDeviceEvent(
+                                    EVENT_AGENT_STDOUT,
+                                    Arguments.createMap().apply { putString("data", line) },
+                                )
+                                line = reader.readLine()
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }.apply { isDaemon = true }.start()
+
+                promise.resolve(
+                    Arguments.createMap().apply {
+                        putBoolean("running", true)
+                        putInt("pid", pidOf(process))
+                    },
+                )
+            } catch (error: Throwable) {
+                VmForegroundService.stop(reactContext)
+                promise.reject("VM_AGENT_START_FAILED", error.message ?: "start failed", error)
+            }
+        }.start()
+    }
+
+    /** Send one JSON-RPC frame to the agent's stdin. */
+    @ReactMethod
+    fun writeAgentStdin(data: String, promise: Promise) {
+        Thread {
+            try {
+                val process = agentProcess
+                if (process == null || !process.isAlive) {
+                    promise.reject("VM_AGENT_NOT_RUNNING", "agent is not running")
+                    return@Thread
+                }
+                process.outputStream.write((data + "\n").toByteArray())
+                process.outputStream.flush()
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                promise.reject("VM_AGENT_WRITE_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
     @ReactMethod
     fun stopDetached(promise: Promise) {
         Thread {
@@ -169,6 +244,24 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 )
             } catch (error: Throwable) {
                 promise.reject("VM_LOG_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
+    /** Read a file from the guest (used to merge the agent config). */
+    @ReactMethod
+    fun readGuestFile(relativePath: String, promise: Promise) {
+        Thread {
+            try {
+                val clean = relativePath.trimStart('/')
+                val target = File(paths.rootfs, clean)
+                if (!target.canonicalPath.startsWith(paths.rootfs.canonicalPath)) {
+                    promise.reject("VM_BAD_PATH", "path escapes the rootfs")
+                    return@Thread
+                }
+                promise.resolve(if (target.exists()) target.readText() else null)
+            } catch (error: Throwable) {
+                promise.reject("VM_READ_FAILED", error.message, error)
             }
         }.start()
     }

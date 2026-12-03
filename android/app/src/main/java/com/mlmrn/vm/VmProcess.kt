@@ -91,6 +91,43 @@ class VmProcess(private val context: Context, private val paths: VmPaths) {
         return process
     }
 
+    /**
+     * Start a guest command that speaks a protocol on stdout and reads stdin
+     * (the ACP server). stderr is diverted to [errorLog] so it cannot corrupt
+     * the protocol stream.
+     */
+    fun startWithPipes(command: String, errorLog: File): Process {
+        paths.ensure()
+        proot.prepareRuntime()
+        errorLog.parentFile?.mkdirs()
+        if (errorLog.exists()) errorLog.delete()
+
+        val builder = ProcessBuilder(proot.build(command))
+        builder.directory(paths.tmp)
+        builder.redirectErrorStream(false)
+        builder.environment().clear()
+        builder.environment().putAll(proot.environment())
+
+        val process = builder.start()
+        Thread {
+            try {
+                errorLog.outputStream().bufferedWriter().use { writer ->
+                    BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
+                        var line = reader.readLine()
+                        while (line != null) {
+                            writer.write(line)
+                            writer.newLine()
+                            writer.flush()
+                            line = reader.readLine()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }.apply { isDaemon = true }.start()
+        return process
+    }
+
     fun tailLog(logFile: File, lines: Int): String {
         if (!logFile.exists()) return ""
         val all = logFile.readLines()

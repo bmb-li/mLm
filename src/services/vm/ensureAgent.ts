@@ -12,8 +12,9 @@ import {
   DEFAULT_AGENT_PORT,
   buildAgentStartCommand,
   buildZeroclawConfig,
+  mergeZeroclawConfig,
 } from './agentConfig'
-import { getVmStatus, isVmSupported, startVmProcess, writeVmFile } from './VmBridge'
+import { getVmStatus, isVmSupported, readVmFile, startAgentStdio, writeVmFile } from './VmBridge'
 
 export const MLM_ENDPOINT = 'http://127.0.0.1:8889/v1/chat/completions'
 
@@ -45,10 +46,9 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
       apiKey: server.apiKey,
       port: DEFAULT_AGENT_PORT,
     })
-    await writeVmFile(AGENT_CONFIG_PATH, config)
-    await startVmProcess(
-      buildAgentStartCommand({ endpointUrl: MLM_ENDPOINT, model, port: DEFAULT_AGENT_PORT }),
-    )
+    const existing = await readVmFile(AGENT_CONFIG_PATH)
+    await writeVmFile(AGENT_CONFIG_PATH, mergeZeroclawConfig(existing, config))
+    await startAgentStdio(buildAgentStartCommand({ endpointUrl: MLM_ENDPOINT, model }))
     return { started: true, running: true }
   } catch (error: any) {
     return { started: false, running: false, reason: 'failed', error: error?.message || String(error) }

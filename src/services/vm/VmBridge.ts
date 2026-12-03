@@ -13,16 +13,20 @@ import { EMPTY_STATUS } from './types'
 
 const MODULE_NAME = 'VmModule'
 export const VM_PROGRESS_EVENT = 'VmInstallProgress'
+export const VM_AGENT_STDOUT_EVENT = 'VmAgentStdout'
 
 interface NativeVmModule {
   getStatus(): Promise<VmStatus>
   install(): Promise<VmStatus>
   run(command: string, timeoutMs: number): Promise<VmExecResult>
   startDetached(command: string): Promise<{ running: boolean; pid: number }>
+  startAgentStdio(command: string): Promise<{ running: boolean; pid: number }>
+  writeAgentStdin(data: string): Promise<boolean>
   stopDetached(): Promise<{ running: boolean }>
   isAgentRunning(): Promise<{ running: boolean }>
   getAgentLog(lines: number): Promise<{ log: string }>
   writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
+  readGuestFile(relativePath: string): Promise<string | null>
 }
 
 function getModule(): NativeVmModule | null {
@@ -65,6 +69,32 @@ export async function startVmProcess(command: string): Promise<{ running: boolea
   return module.startDetached(command)
 }
 
+/**
+ * Start the agent with stdin/stdout wired up (ACP over stdio).
+ */
+export async function startAgentStdio(command: string): Promise<{ running: boolean; pid: number }> {
+  const module = getModule()
+  if (!module) return { running: false, pid: 0 }
+  return module.startAgentStdio(command)
+}
+
+export async function writeAgentStdin(data: string): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.writeAgentStdin(data)
+  } catch {
+    return false
+  }
+}
+
+export function subscribeAgentStdout(handler: (line: string) => void): () => void {
+  const subscription = DeviceEventEmitter.addListener(VM_AGENT_STDOUT_EVENT, (event: any) => {
+    if (typeof event?.data === 'string') handler(event.data)
+  })
+  return () => subscription.remove()
+}
+
 export async function stopVmProcess(): Promise<{ running: boolean }> {
   const module = getModule()
   if (!module) return { running: false }
@@ -105,6 +135,16 @@ export async function writeVmFile(
     return true
   } catch {
     return false
+  }
+}
+
+export async function readVmFile(relativePath: string): Promise<string | null> {
+  const module = getModule()
+  if (!module) return null
+  try {
+    return await module.readGuestFile(relativePath)
+  } catch {
+    return null
   }
 }
 

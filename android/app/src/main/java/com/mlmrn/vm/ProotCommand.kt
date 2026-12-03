@@ -59,7 +59,9 @@ class ProotCommand(context: Context, private val paths: VmPaths) {
         argv.add("--kill-on-exit")
         argv.add("--sysvipc")
         argv.add("--kernel-release=$FAKE_KERNEL_RELEASE")
-        argv.add("--link2symlink")
+        // NOTE: deliberately no --link2symlink. The rootfs is unpacked natively
+        // (no proot L2S metadata exists), and enabling it makes proot look for
+        // .l2s files that were never created.
         argv.add("-r")
         argv.add(paths.rootfs.absolutePath)
         argv.add("-w")
