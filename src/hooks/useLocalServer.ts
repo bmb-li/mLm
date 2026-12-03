@@ -11,6 +11,14 @@ import type {
   OnCompletionToken,
 } from '../services/tcp/types'
 import { loadCustomModels, type CustomModel } from '../utils/storage'
+import {
+  bindHostFor,
+  generateApiKey,
+  loadServerSettings,
+  saveServerSettings,
+  type ServerBindMode,
+  type ServerSettings,
+} from '../services/tcp/serverSettings'
 import { useModelContext } from '../contexts/ModelContext'
 
 const TOOL_CALLING_KEY = '@llama_server_tool_calling'
@@ -37,12 +45,49 @@ export function useLocalServer() {
   })
 
   const [activeModel, setActiveModel] = useState<{ name: string; path: string } | null>(null)
+  const [serverSettings, setServerSettings] = useState<ServerSettings | null>(null)
   const [modelSpeed, setModelSpeed] = useState<ModelSpeed | null>(null)
 
   const serverRef = useRef<TCPServer | null>(null)
   const statusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const activeModelRef = useRef<{ name: string; path: string } | null>(null)
   const modelContext = useModelContext()
+
+  // Load (and on first launch mint) the bearer key + bind mode.
+  useEffect(() => {
+    let cancelled = false
+    loadServerSettings()
+      .then(settings => {
+        if (!cancelled) setServerSettings(settings)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const persistServerSettings = useCallback(async (next: ServerSettings) => {
+    setServerSettings(next)
+    await saveServerSettings(next)
+    const server = serverRef.current
+    if (server) {
+      server.setApiKey(next.apiKey)
+      server.setBindHost(bindHostFor(next.bindMode))
+      server.addLog(`Bind: ${bindHostFor(next.bindMode)}`)
+    }
+  }, [])
+
+  const setBindMode = useCallback(async (mode: ServerBindMode) => {
+    const current = serverSettings || (await loadServerSettings())
+    await persistServerSettings({ ...current, bindMode: mode })
+  }, [persistServerSettings, serverSettings])
+
+  const regenerateApiKey = useCallback(async (): Promise<string> => {
+    const current = serverSettings || (await loadServerSettings())
+    const apiKey = generateApiKey()
+    await persistServerSettings({ ...current, apiKey })
+    return apiKey
+  }, [persistServerSettings, serverSettings])
 
   const syncActiveModel = useCallback(() => {
     if (modelContext.activeModelName) {
@@ -287,6 +332,11 @@ export function useLocalServer() {
         getActiveModel,
       })
 
+      const settings = serverSettings || (await loadServerSettings())
+      if (!serverSettings) setServerSettings(settings)
+      server.setApiKey(settings.apiKey)
+      server.setBindHost(bindHostFor(settings.bindMode))
+
       serverRef.current = server
       const status = await server.start()
 
@@ -319,7 +369,7 @@ export function useLocalServer() {
       setState(prev => ({ ...prev, isLoading: false }))
       throw error
     }
-  }, [generateCompletion, generateEmbedding, listModels, getModelInfo, loadModel, unloadModel, getActiveModel])
+  }, [generateCompletion, generateEmbedding, listModels, getModelInfo, loadModel, unloadModel, getActiveModel, serverSettings])
 
   const stopServer = useCallback(async () => {
     setModelSpeed(null)
@@ -364,5 +414,8 @@ export function useLocalServer() {
     activeModel,
     modelSpeed,
     setToolCallingEnabled,
+    serverSettings,
+    setBindMode,
+    regenerateApiKey,
   }
 }

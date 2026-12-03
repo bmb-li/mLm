@@ -18,7 +18,7 @@ export default function LocalServerScreen() {
   const { theme } = useTheme()
   const { t } = useI18n()
   const colors = theme.colors
-  const { state, startServer, stopServer, activeModel, modelSpeed, setToolCallingEnabled } = useLocalServer()
+  const { state, startServer, stopServer, activeModel, modelSpeed, setToolCallingEnabled, serverSettings, setBindMode, regenerateApiKey } = useLocalServer()
   const [keepAwake, setKeepAwake] = useState(false)
   const [autoStart, setAutoStart] = useState(false)
 
@@ -253,10 +253,90 @@ export default function LocalServerScreen() {
               trackColor={{ false: colors.border, true: colors.primary + '40' }}
             />
           </View>
+          <View style={[styles.separator, { backgroundColor: colors.background }]} />
+          <View style={styles.settingItem}>
+            <View style={styles.settingLeft}>
+              <View style={[styles.iconContainer, { backgroundColor: colors.card }]}>
+                <Text style={{ fontSize: 22 }}>🔑</Text>
+              </View>
+              <View style={styles.settingTextContainer}>
+                <Text style={[styles.settingText, { color: colors.text }]}>
+                  {t.server.apiKey}
+                </Text>
+                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                  {t.server.apiKeyDesc}
+                </Text>
+                <Text
+                  style={{ color: colors.primary, fontSize: 12, marginTop: 4, fontFamily: 'monospace' }}
+                  numberOfLines={1}
+                >
+                  {serverSettings ? maskKey(serverSettings.apiKey) : '—'}
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  if (serverSettings) Clipboard.setString(serverSettings.apiKey)
+                }}
+              >
+                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
+                  {t.server.copyKey}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  await regenerateApiKey()
+                  Alert.alert(t.server.apiKey, t.server.rotated)
+                }}
+              >
+                <Text style={{ color: colors.error, fontSize: 13, fontWeight: '600' }}>
+                  {t.server.rotateKey}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          <View style={[styles.separator, { backgroundColor: colors.background }]} />
+          <View style={styles.settingItem}>
+            <View style={styles.settingLeft}>
+              <View style={[styles.iconContainer, { backgroundColor: colors.card }]}>
+                <Text style={{ fontSize: 22 }}>🌐</Text>
+              </View>
+              <View style={styles.settingTextContainer}>
+                <Text style={[styles.settingText, { color: colors.text }]}>
+                  {t.server.bindMode}
+                </Text>
+                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                  {serverSettings?.bindMode === 'lan' ? t.server.bindLanWarning : t.server.bindLoopback}
+                </Text>
+              </View>
+            </View>
+            <Switch
+              value={serverSettings?.bindMode === 'lan'}
+              onValueChange={value => {
+                if (value) {
+                  Alert.alert(t.server.bindLan, t.server.bindLanWarning, [
+                    { text: t.server.bindLoopback, style: 'cancel' },
+                    { text: t.server.bindLan, onPress: () => setBindMode('lan') },
+                  ])
+                } else {
+                  setBindMode('loopback')
+                }
+              }}
+              thumbColor={serverSettings?.bindMode === 'lan' ? colors.primary : colors.textSecondary}
+              trackColor={{ false: colors.border, true: colors.primary + '40' }}
+            />
+          </View>
         </SettingsSection>
       </ScrollView>
     </SafeAreaView>
   )
+}
+
+function maskKey(key: string): string {
+  if (!key) return ''
+  if (key.length <= 8) return key
+  return `${key.slice(0, 6)}…${key.slice(-4)}`
 }
 
 const styles = StyleSheet.create({

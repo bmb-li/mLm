@@ -6,6 +6,7 @@ import android.net.LinkProperties
 import android.os.Build
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
 /**
@@ -21,7 +22,12 @@ class VmInstaller(
 ) {
 
     companion object {
-        const val ASSET_ROOTFS = "vm/rootfs.tar.gz"
+        /**
+         * AGP gunzips assets whose name ends in `.gz`, so the bundled rootfs is
+         * shipped as `.tgz`. The other names are accepted for older builds and
+         * for a tarball dropped in by hand.
+         */
+        val ROOTFS_ASSETS = listOf("vm/rootfs.tgz", "vm/rootfs.tar.gz", "vm/rootfs.tar")
         const val ASSET_AGENT = "vm/zeroclaw"
         private const val AGENT_PATH = "usr/local/bin/zeroclaw"
     }
@@ -34,13 +40,9 @@ class VmInstaller(
         if (paths.rootfs.exists()) paths.rootfs.deleteRecursively()
         paths.rootfs.mkdirs()
 
-        context.assets.open(ASSET_ROOTFS).use { raw ->
-            BufferedInputStream(raw, 256 * 1024).use { buffered ->
-                GZIPInputStream(buffered, 256 * 1024).use { gzip ->
-                    TarExtractor.extract(gzip, paths.rootfs) { stats ->
-                        if (stats.files % 500 == 0) onProgress("extracting", 5 + (stats.files / 200))
-                    }
-                }
+        openRootfs().use { tarStream ->
+            TarExtractor.extract(tarStream, paths.rootfs) { stats ->
+                if (stats.files % 500 == 0) onProgress("extracting", 5 + (stats.files / 200))
             }
         }
 
@@ -59,6 +61,30 @@ class VmInstaller(
         fixPermissions()
 
         onProgress("ready", 100)
+    }
+
+    /** Open the bundled rootfs, transparently gunzipping it when needed. */
+    private fun openRootfs(): InputStream {
+        for (name in ROOTFS_ASSETS) {
+            val raw = try {
+                context.assets.open(name)
+            } catch (_: Throwable) {
+                continue
+            }
+            val buffered = BufferedInputStream(raw, 256 * 1024)
+            buffered.mark(2)
+            val first = buffered.read()
+            val second = buffered.read()
+            buffered.reset()
+            return if (first == 0x1f && second == 0x8b) {
+                GZIPInputStream(buffered, 256 * 1024)
+            } else {
+                buffered
+            }
+        }
+        throw IllegalStateException(
+            "rootfs asset is missing; run scripts/fetch-vm-assets.sh and rebuild",
+        )
     }
 
     /** DNS from the active network, with a public fallback. */

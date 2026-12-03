@@ -40,7 +40,7 @@ object TarExtractor {
 
             val rawName = readString(header, 0, 100)
             val mode = readOctal(header, 100, 8)
-            val size = readOctal(header, 124, 12)
+            val size = readOctal(header, 124, 12).toLong()
             val type = header[156].toInt().toChar()
             val rawLink = readString(header, 157, 100)
             val prefix = readString(header, 345, 155)

@@ -12,6 +12,7 @@ import {
   endChunkedResponse,
 } from './responseUtils'
 import { getHomepageHTML } from './homepageTemplate'
+import { isAuthorized } from './serverSettings'
 import { handleOpenAIChatCompletions, handleOpenAIModels } from './openaiHandler'
 import { handleChatRequest, handleGenerateRequest } from './chatHandlers'
 import { handleShowRequest, handleEmbeddingsRequest } from './modelManagementHandlers'
@@ -47,6 +48,10 @@ export class TCPServer {
   private clients: Map<string, any> = new Map()
   private isRunningValue: boolean = false
   private localIP: string = '0.0.0.0'
+  /** Bearer token required by every non-public route; empty disables auth. */
+  private apiKey: string = ''
+  /** Interface the listener binds to; loopback by default when configured. */
+  private bindHost: string = '0.0.0.0'
   private clientSockets: Map<string, Buffer> = new Map()
   private continueSent: Set<string> = new Set()
   private pendingSockets: Set<any> = new Set()
@@ -72,6 +77,21 @@ export class TCPServer {
 
   constructor(ctx: ServerContext) {
     this.ctx = ctx
+  }
+
+  /** Configure the bearer key the embedded agent (and LAN clients) must send. */
+  setApiKey(key: string): void {
+    this.apiKey = (key || '').trim()
+    this.addLog(this.apiKey ? 'API key required' : 'API key disabled')
+  }
+
+  /** Bind to 127.0.0.1 for on-device only, or 0.0.0.0 to expose the LAN. */
+  setBindHost(host: string): void {
+    this.bindHost = host || '0.0.0.0'
+  }
+
+  getApiKey(): string {
+    return this.apiKey
   }
 
   addLog(entry: string): void {
@@ -141,7 +161,7 @@ export class TCPServer {
       })
 
       return new Promise((resolve, reject) => {
-        this.server.listen({ port: this.port, host: '0.0.0.0' }, () => {
+        this.server.listen({ port: this.port, host: this.bindHost }, () => {
           this.isRunningValue = true
           this.detectLocalIP()
           this.addLog(`Server started on port ${this.port}`)
@@ -337,25 +357,42 @@ export class TCPServer {
     if ((parsed.request.headers.connection || '').toLowerCase() === 'close') {
       socket.__closeAfterResponse = true
     }
-    this.handleHTTPRequestSync(socket, parsed.request.method, parsed.request.path, parsed.request.body)
+    this.handleHTTPRequestSync(socket, parsed.request.method, parsed.request.path, parsed.request.body, parsed.request.headers)
 
     if (parsed.remainingBuffer.length === 0) {
       this.clientSockets.delete(peerId)
     }
   }
 
-  private handleHTTPRequestSync(socket: any, method: string, path: string, body: string): void {
+  private handleHTTPRequestSync(
+    socket: any,
+    method: string,
+    path: string,
+    body: string,
+    headers: Record<string, string> = {},
+  ): void {
     this.addLog(`${method} ${path}`)
 
+    // Public routes: CORS preflight, the landing page, health probes and the
+    // version banner. Everything else needs the bearer key.
     if (method === 'OPTIONS') { sendCORSResponse(socket); return }
     if (method === 'GET' && path === '/') { sendHTTPResponse(socket, 200, { 'Content-Type': 'text/html; charset=utf-8' }, getHomepageHTML()); return }
-    if (method === 'GET' && path === '/v1/models') { this.handleModelsList(socket); return }
-    if (method === 'GET' && path === '/api/status') { this.handleServerStatus(socket); return }
-    if (method === 'GET' && path === '/api/version') { sendJSONResponse(socket, 200, { version: '0.5.3' }); return }
     if (method === 'GET' && (path === '/health' || path === '/v1/health')) {
       sendJSONResponse(socket, 200, { status: 'ok' })
       return
     }
+    if (method === 'GET' && path === '/api/version') { sendJSONResponse(socket, 200, { version: '0.5.3' }); return }
+
+    if (!isAuthorized(headers, this.apiKey)) {
+      this.addLog('401 unauthorized')
+      sendJSONResponse(socket, 401, {
+        error: { message: 'invalid_api_key', type: 'invalid_request_error', code: 401 },
+      })
+      return
+    }
+
+    if (method === 'GET' && path === '/v1/models') { this.handleModelsList(socket); return }
+    if (method === 'GET' && path === '/api/status') { this.handleServerStatus(socket); return }
     if (method === 'GET' && path === '/api/tags') { this.handleApiTags(socket); return }
     if (method === 'GET' && path === '/api/ps') { this.handleApiPs(socket); return }
     if (method === 'GET' && path === '/api/debug') { this.handleDebugLogs(socket); return }

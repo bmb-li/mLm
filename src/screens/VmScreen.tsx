@@ -21,6 +21,7 @@ import {
   buildZeroclawConfig,
 } from '../services/vm/agentConfig'
 import { useLlm } from '../contexts/LlmContext'
+import { loadServerSettings } from '../services/tcp/serverSettings'
 import {
   getVmStatus,
   installVm,
@@ -90,9 +91,11 @@ export default function VmScreen() {
       const model = activeModelId || 'default'
       // Point the agent back at mLm's own OpenAI-compatible server so the
       // local/remote switch keeps working without touching VM config.
+      const serverSettings = await loadServerSettings()
       const config = buildZeroclawConfig({
         endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
         model,
+        apiKey: serverSettings.apiKey,
       })
       await writeVmFile(AGENT_CONFIG_PATH, config)
       await startVmProcess(buildAgentStartCommand({

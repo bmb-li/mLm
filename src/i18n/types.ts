@@ -173,6 +173,15 @@ export type TranslationStrings = {
     noModel: string
     toolCalling: string
     toolCallingDesc: string
+    apiKey: string
+    apiKeyDesc: string
+    copyKey: string
+    rotateKey: string
+    rotated: string
+    bindMode: string
+    bindLoopback: string
+    bindLan: string
+    bindLanWarning: string
   }
   search: {
     webSearch: string

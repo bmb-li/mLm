@@ -12,9 +12,11 @@
 #       renamed to lib*.so so Android extracts them into the native library
 #       directory with execute permission (W^X workaround).
 #
-#   android/app/src/main/assets/vm/rootfs.tar.gz
+#   android/app/src/main/assets/vm/rootfs.tgz
 #       A minimal Ubuntu Base arm64 root filesystem. Not committed because of
-#       its size; run this script once before building the APK.
+#       its size; run this script once before building the APK. The .tgz name
+#       (rather than .tar.gz) matters: AGP silently gunzips any asset ending in
+#       .gz, which would ship an uncompressed tarball.
 #
 # Usage: scripts/fetch-vm-assets.sh [--force]
 set -euo pipefail
@@ -22,7 +24,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 JNI_DIR="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
 ROOTFS_DIR="$ROOT/android/app/src/main/assets/vm"
-ROOTFS_FILE="$ROOTFS_DIR/rootfs.tar.gz"
+ROOTFS_FILE="$ROOTFS_DIR/rootfs.tgz"
 
 TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
 DEB_ARCH="aarch64"
