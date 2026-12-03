@@ -622,4 +622,30 @@ export type TranslationStrings = {
     remoteUnavailable: string
     manageProviders: string
   }
+  vm: {
+    title: string
+    subtitle: string
+    installed: string
+    notInstalled: string
+    install: string
+    installing: string
+    starting: string
+    start: string
+    stop: string
+    running: string
+    stopped: string
+    size: string
+    selfCheck: string
+    checkOk: string
+    checkFail: string
+    logs: string
+    refresh: string
+    console: string
+    consolePlaceholder: string
+    run: string
+    clear: string
+    agentHint: string
+    installHint: string
+    unavailable: string
+  }
 }

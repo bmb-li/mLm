@@ -1,0 +1,114 @@
+/**
+ * Thin wrapper around the native VmModule.
+ *
+ * The module is Android-only; on any other platform (or a build without the
+ * native side) every call degrades to a clear "unavailable" result instead of
+ * crashing the JS thread.
+ */
+
+import { DeviceEventEmitter, NativeModules, Platform } from 'react-native'
+
+import type { VmExecResult, VmInstallProgress, VmStatus } from './types'
+import { EMPTY_STATUS } from './types'
+
+const MODULE_NAME = 'VmModule'
+export const VM_PROGRESS_EVENT = 'VmInstallProgress'
+
+interface NativeVmModule {
+  getStatus(): Promise<VmStatus>
+  install(): Promise<VmStatus>
+  run(command: string, timeoutMs: number): Promise<VmExecResult>
+  startDetached(command: string): Promise<{ running: boolean; pid: number }>
+  stopDetached(): Promise<{ running: boolean }>
+  isAgentRunning(): Promise<{ running: boolean }>
+  getAgentLog(lines: number): Promise<{ log: string }>
+  writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
+}
+
+function getModule(): NativeVmModule | null {
+  if (Platform.OS !== 'android') return null
+  const native = (NativeModules as Record<string, unknown>)[MODULE_NAME]
+  return (native as NativeVmModule) || null
+}
+
+export function isVmSupported(): boolean {
+  return getModule() !== null
+}
+
+export async function getVmStatus(): Promise<VmStatus> {
+  const module = getModule()
+  if (!module) return { ...EMPTY_STATUS }
+  try {
+    return await module.getStatus()
+  } catch {
+    return { ...EMPTY_STATUS }
+  }
+}
+
+export async function installVm(): Promise<VmStatus> {
+  const module = getModule()
+  if (!module) throw new Error('VM is not available on this platform')
+  return module.install()
+}
+
+export async function runInVm(command: string, timeoutMs = 120_000): Promise<VmExecResult> {
+  const module = getModule()
+  if (!module) {
+    return { exitCode: -1, output: 'VM is not available on this platform', timedOut: false }
+  }
+  return module.run(command, timeoutMs)
+}
+
+export async function startVmProcess(command: string): Promise<{ running: boolean; pid: number }> {
+  const module = getModule()
+  if (!module) return { running: false, pid: 0 }
+  return module.startDetached(command)
+}
+
+export async function stopVmProcess(): Promise<{ running: boolean }> {
+  const module = getModule()
+  if (!module) return { running: false }
+  return module.stopDetached()
+}
+
+export async function isVmProcessRunning(): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    const result = await module.isAgentRunning()
+    return !!result.running
+  } catch {
+    return false
+  }
+}
+
+export async function readVmLog(lines = 200): Promise<string> {
+  const module = getModule()
+  if (!module) return ''
+  try {
+    const result = await module.getAgentLog(lines)
+    return result.log || ''
+  } catch {
+    return ''
+  }
+}
+
+export async function writeVmFile(
+  relativePath: string,
+  content: string,
+  executable = false,
+): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    await module.writeGuestFile(relativePath, content, executable)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function subscribeVmProgress(handler: (progress: VmInstallProgress) => void): () => void {
+  const subscription = DeviceEventEmitter.addListener(VM_PROGRESS_EVENT, handler)
+  return () => subscription.remove()
+}

@@ -4,6 +4,7 @@ import MainTabNavigator from './MainTabNavigator'
 import ExamplesGalleryScreen from '../screens/ExamplesGalleryScreen'
 import ServerLogsScreen from '../screens/ServerLogsScreen'
 import APISetupScreen from '../screens/APISetupScreen'
+import VmScreen from '../screens/VmScreen'
 import MultimodalScreen from '../screens/MultimodalScreen'
 import TextCompletionScreen from '../screens/TextCompletionScreen'
 import ToolCallsScreen from '../screens/ToolCallsScreen'
@@ -110,6 +111,11 @@ export default function RootNavigator() {
         name="APISetup"
         component={APISetupScreen}
         options={{ title: 'API Setup Guide' }}
+      />
+      <Stack.Screen
+        name="Vm"
+        component={VmScreen}
+        options={{ title: 'Virtual Machine' }}
       />
       <Stack.Screen
         name="AppGallery"

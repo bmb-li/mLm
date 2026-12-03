@@ -147,6 +147,26 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
           </View>
         </SettingsSection>
 
+        <SettingsSection title={t.vm.title}>
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => navigation.navigate('Vm')}
+          >
+            <View style={styles.settingLeft}>
+              <View style={[styles.iconContainer, { backgroundColor: colors.card }]}>
+                <Text style={{ fontSize: 22 }}>🧰</Text>
+              </View>
+              <View style={styles.settingTextContainer}>
+                <Text style={[styles.settingText, { color: colors.text }]}>{t.vm.title}</Text>
+                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                  {t.vm.subtitle}
+                </Text>
+              </View>
+            </View>
+            <Text style={{ color: colors.textSecondary, fontSize: 20 }}>›</Text>
+          </TouchableOpacity>
+        </SettingsSection>
+
         <SettingsSection title={t.llm.providers}>
           <TouchableOpacity
             style={styles.settingItem}

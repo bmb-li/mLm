@@ -166,6 +166,11 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     packagingOptions {
+        // The embedded VM ships proot as lib*.so so Android extracts it into
+        // the native library dir, the only place an app may execute from.
+        jniLibs {
+            useLegacyPackaging true
+        }
         pickFirst 'lib/x86/libglog.so'
         pickFirst 'lib/x86_64/libglog.so'
         pickFirst 'lib/armeabi-v7a/libglog.so'
