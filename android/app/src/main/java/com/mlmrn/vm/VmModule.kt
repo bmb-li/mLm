@@ -35,6 +35,54 @@ class VmModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName(): String = "VmModule"
 
+    /**
+     * Remove stale lifecycle locks.
+     *
+     * zeroclaw writes lock files under .lifecycle/ and refuses to
+     * start when one exists. A previous instance killed by the OS (or by us)
+     * leaves the file behind, so clear it right before launching a replacement.
+     */
+    private fun clearStaleAgentLocks() {
+        killStrayAgentProcesses()
+        try {
+            val dir = File(paths.rootfs, "root/.zeroclaw/data/.lifecycle")
+            dir.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".lock")) file.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Kill agent processes left behind by a previous app run.
+     *
+     * The proot child is reparented to init when the app dies, so it keeps
+     * running (and keeps the config lock). Only same-uid processes can be
+     * killed, which is exactly the set we own.
+     */
+    private fun killStrayAgentProcesses() {
+        val self = android.os.Process.myPid()
+        val proc = File("/proc")
+        proc.listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            if (pid == self) return@forEach
+            val cmdline = try {
+                File(dir, "cmdline").readText().replace('\u0000', ' ').trim()
+            } catch (_: Throwable) {
+                return@forEach
+            }
+            if (cmdline.isEmpty()) return@forEach
+            if (cmdline.contains("zeroclaw") || cmdline.contains("libproot.so")) {
+                try {
+                    android.os.Process.killProcess(pid)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        // Give the kernel a moment to release the lock holders.
+        try { Thread.sleep(200) } catch (_: Throwable) {}
+    }
+
     @ReactMethod
     fun getStatus(promise: Promise) {
         Thread {
@@ -125,6 +173,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 agentProcess = null
                 agentPiped = false
 
+                clearStaleAgentLocks()
                 VmForegroundService.start(reactContext, "Agent is running")
                 val process = runner.startDetached(command, paths.agentLog)
                 agentProcess = process
@@ -173,6 +222,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 agentProcess = null
                 agentPiped = false
 
+                clearStaleAgentLocks()
                 VmForegroundService.start(reactContext, "Agent is running")
                 val process = runner.startWithPipes(command, paths.agentLog)
                 agentProcess = process
