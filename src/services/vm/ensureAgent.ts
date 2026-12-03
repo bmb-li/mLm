@@ -15,7 +15,15 @@ import {
   buildZeroclawConfig,
   mergeZeroclawConfig,
 } from './agentConfig'
-import { getVmStatus, installWebAssets, isVmSupported, readVmFile, startVmProcess, writeVmFile } from './VmBridge'
+import {
+  getVmStatus,
+  installWebAssets,
+  isVmSupported,
+  readVmFile,
+  startVmProcess,
+  stopVmProcess,
+  writeVmFile,
+} from './VmBridge'
 
 export const MLM_ENDPOINT = 'http://127.0.0.1:8889/v1/chat/completions'
 
@@ -51,7 +59,14 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
     // The native side keeps this idempotent: it only restarts when the live
     // process was not started with our pipes (e.g. an earlier gateway run).
     const existing = await readVmFile(AGENT_CONFIG_PATH)
-    await writeVmFile(AGENT_CONFIG_PATH, mergeZeroclawConfig(existing, config))
+    const next = mergeZeroclawConfig(existing, config)
+    const configChanged = next !== (existing || '')
+    if (configChanged) {
+      await writeVmFile(AGENT_CONFIG_PATH, next)
+      // A running gateway keeps its in-memory config, so apply changes by
+      // restarting it (only when something actually changed).
+      await stopVmProcess().catch(() => {})
+    }
     // The dashboard is plain static files on disk (gateway.web_dist_dir), so it
     // can be restyled without rebuilding the Rust binary. Unpack the bundled
     // build, then run the gateway and let the WebView talk to it.

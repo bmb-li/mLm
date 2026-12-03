@@ -44,6 +44,10 @@ export function buildZeroclawConfig(input: ZeroclawConfigInput): string {
   const lines: string[] = []
 
   lines.push(GENERATED_CONFIG_MARKER)
+  // Pin the schema version: without it zeroclaw treats the file as V1 and the
+  // dashboard shows a "path differs from on-disk schema_version" banner.
+  // Must match zeroclaw's CURRENT_SCHEMA_VERSION (crates/zeroclaw-config/src/migration.rs).
+  lines.push('schema_version = 4')
   lines.push('')
   lines.push('[gateway]')
   lines.push('host = "127.0.0.1"')
@@ -125,7 +129,7 @@ export function buildGatewayStartCommand(input: AgentStartCommandInput): string 
 }
 
 /** Guest path where the dashboard build is unpacked at runtime. */
-export const AGENT_WEB_DIST_DIR = '/root/.zeroclaw/web'
+export const AGENT_WEB_DIST_DIR = '/root/.zeroclaw/web/dist'
 
 /** Reads the pairing code the gateway requires before it accepts ACP clients. */
 export function buildPaircodeCommand(port: number = DEFAULT_AGENT_PORT): string {
