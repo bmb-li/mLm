@@ -588,4 +588,38 @@ export type TranslationStrings = {
     metadataLabel: string
     loadDeviceInfoFailed: string
   }
+  llm: {
+    modeLocal: string
+    modeRemote: string
+    modeAgent: string
+    providers: string
+    providersDesc: string
+    addProvider: string
+    editProvider: string
+    deleteProvider: string
+    providerName: string
+    providerNamePlaceholder: string
+    baseUrl: string
+    baseUrlPlaceholder: string
+    apiKey: string
+    apiKeyPlaceholder: string
+    model: string
+    models: string
+    fetchModels: string
+    testConnection: string
+    testOk: string
+    testFail: string
+    testing: string
+    save: string
+    cancel: string
+    delete: string
+    confirmDelete: string
+    noProviders: string
+    requiredFields: string
+    modelCount: string
+    agentComingSoon: string
+    localUnavailable: string
+    remoteUnavailable: string
+    manageProviders: string
+  }
 }

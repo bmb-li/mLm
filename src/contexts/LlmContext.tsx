@@ -1,0 +1,188 @@
+/**
+ * Keeps the active backend (local llama.rn / remote provider / VM agent) in one
+ * place so every screen asks the same question: "give me a client".
+ */
+
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+
+import { useModelContext } from './ModelContext'
+import {
+  createLocalClient,
+  createRemoteClient,
+  loadProviders,
+  loadSelection,
+  providerCapabilities,
+  removeProvider as removeProviderFromList,
+  resolveModel,
+  saveProviders,
+  saveSelection,
+  upsertProvider,
+  DEFAULT_SELECTION,
+  type LlmClient,
+  type LlmSelection,
+  type RemoteProvider,
+  type SelectionMode,
+} from '../services/llm'
+
+export interface LlmState {
+  ready: boolean
+  mode: SelectionMode
+  selection: LlmSelection
+  /** Client for the current mode; null when nothing usable is configured yet. */
+  client: LlmClient | null
+  providers: RemoteProvider[]
+  activeProvider: RemoteProvider | null
+  /** Model id that will be sent to a remote provider. */
+  activeModelId: string | null
+  /** Human readable label for the model bar. */
+  activeLabel: string
+  setMode: (mode: SelectionMode) => Promise<void>
+  selectProvider: (providerId: string, model?: string) => Promise<void>
+  selectModel: (model: string) => Promise<void>
+  saveProvider: (provider: RemoteProvider) => Promise<void>
+  deleteProvider: (providerId: string) => Promise<void>
+  reload: () => Promise<void>
+}
+
+const LlmContext = createContext<LlmState | null>(null)
+
+export function LlmProvider({ children }: { children: React.ReactNode }) {
+  const { context, activeModelName, multimodalSupport } = useModelContext()
+
+  const [ready, setReady] = useState(false)
+  const [providers, setProviders] = useState<RemoteProvider[]>([])
+  const [selection, setSelection] = useState<LlmSelection>({ ...DEFAULT_SELECTION })
+  const selectionRef = useRef(selection)
+  selectionRef.current = selection
+
+  const applySelection = useCallback(async (next: LlmSelection) => {
+    setSelection(next)
+    selectionRef.current = next
+    await saveSelection(next)
+  }, [])
+
+  const reload = useCallback(async () => {
+    const [savedProviders, savedSelection] = await Promise.all([loadProviders(), loadSelection()])
+    setProviders(savedProviders)
+    setSelection(savedSelection)
+    selectionRef.current = savedSelection
+    setReady(true)
+  }, [])
+
+  useEffect(() => {
+    reload().catch(() => setReady(true))
+  }, [reload])
+
+  const activeProvider = useMemo(() => {
+    if (selection.mode !== 'remote') return null
+    const explicit = providers.find(p => p.id === selection.providerId)
+    return explicit || providers[0] || null
+  }, [providers, selection.mode, selection.providerId])
+
+  const client = useMemo<LlmClient | null>(() => {
+    if (selection.mode === 'remote') {
+      if (!activeProvider) return null
+      return createRemoteClient({
+        provider: activeProvider,
+        model: resolveModel(activeProvider, selection),
+        capabilities: providerCapabilities(activeProvider),
+      })
+    }
+    if (selection.mode === 'agent') return null
+    if (!context) return null
+    return createLocalClient({
+      context,
+      modelName: activeModelName,
+      vision: !!multimodalSupport?.vision,
+    })
+  }, [selection, activeProvider, context, activeModelName, multimodalSupport])
+
+  const setMode = useCallback(async (mode: SelectionMode) => {
+    const current = selectionRef.current
+    if (mode === 'remote') {
+      const provider = providers.find(p => p.id === current.providerId) || providers[0]
+      await applySelection({
+        mode,
+        providerId: provider?.id,
+        model: provider ? resolveModel(provider, { mode, providerId: provider.id }) : undefined,
+      })
+      return
+    }
+    await applySelection({ mode })
+  }, [applySelection, providers])
+
+  const selectProvider = useCallback(async (providerId: string, model?: string) => {
+    const provider = providers.find(p => p.id === providerId)
+    await applySelection({
+      mode: 'remote',
+      providerId,
+      model: model || (provider ? resolveModel(provider, { mode: 'remote', providerId }) : undefined),
+    })
+  }, [applySelection, providers])
+
+  const selectModel = useCallback(async (model: string) => {
+    const current = selectionRef.current
+    await applySelection({ ...current, model })
+  }, [applySelection])
+
+  const saveProvider = useCallback(async (provider: RemoteProvider) => {
+    const next = upsertProvider(providers, provider)
+    setProviders(next)
+    await saveProviders(next)
+    // Auto-select a freshly added provider so "远程" always has a target.
+    const current = selectionRef.current
+    if (!current.providerId || current.providerId === provider.id) {
+      await applySelection({
+        mode: 'remote',
+        providerId: provider.id,
+        model: resolveModel(provider, { mode: 'remote', providerId: provider.id }),
+      })
+    }
+  }, [providers, applySelection])
+
+  const deleteProvider = useCallback(async (providerId: string) => {
+    const next = removeProviderFromList(providers, providerId)
+    setProviders(next)
+    await saveProviders(next)
+    const current = selectionRef.current
+    if (current.providerId === providerId) {
+      const fallback = next[0]
+      await applySelection(
+        fallback
+          ? { mode: current.mode, providerId: fallback.id, model: resolveModel(fallback, current) }
+          : { mode: 'local' },
+      )
+    }
+  }, [providers, applySelection])
+
+  const activeModelId = useMemo(() => {
+    if (selection.mode !== 'remote') return activeModelName
+    if (!activeProvider) return null
+    return resolveModel(activeProvider, selection)
+  }, [selection, activeProvider, activeModelName])
+
+  const activeLabel = useMemo(() => {
+    if (selection.mode === 'remote') {
+      if (!activeProvider) return ''
+      return `${activeProvider.name} · ${activeModelId || ''}`.trim()
+    }
+    if (selection.mode === 'agent') return ''
+    return activeModelName || ''
+  }, [selection.mode, activeProvider, activeModelId, activeModelName])
+
+  return (
+    <LlmContext.Provider value={{
+      ready, mode: selection.mode, selection, client, providers, activeProvider,
+      activeModelId, activeLabel,
+      setMode, selectProvider, selectModel, saveProvider, deleteProvider, reload,
+    }}>
+      {children}
+    </LlmContext.Provider>
+  )
+}
+
+export function useLlm(): LlmState {
+  const ctx = useContext(LlmContext)
+  if (!ctx) throw new Error('useLlm must be used within LlmProvider')
+  return ctx
+}

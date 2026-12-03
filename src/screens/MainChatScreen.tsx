@@ -11,6 +11,8 @@ import AppHeader from '../components/AppHeader'
 import ModelSelectorBar from '../components/ModelSelectorBar'
 import CompletionParamsModal from '../components/CompletionParamsModal'
 import { useModelContext } from '../contexts/ModelContext'
+import { useLlm } from '../contexts/LlmContext'
+import ProviderManagerModal from '../components/ProviderManagerModal'
 import { useStoredCompletionParams, useStoredTTSParams } from '../hooks/useStoredSetting'
 import { useTtsEngine, useTtsAutoSpeak, useTtsSpeed, useTtsVoice, useStoredCustomModels } from '../hooks/useStoredSetting'
 import Speech from '@mhpdev/react-native-speech'
@@ -138,7 +140,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   const [isReadOnly, setIsReadOnly] = useState(false)
   const flatListRef = useRef<FlatList>(null)
   const insets = useSafeAreaInsets()
-  const stopRef = useRef<(() => Promise<void>) | null>(null)
+  const stopRef = useRef<(() => void | Promise<void>) | null>(null)
   const abortRef = useRef(false)
   const reasoningPreferenceRef = useRef(false)
   const autoExpandedRef = useRef(false)
@@ -225,6 +227,11 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   }, [])
 
   const { context, isModelReady, activeModelName, vocoderReady, loadModel } = useModelContext()
+  const { client: llmClient, mode: llmMode, activeLabel: llmActiveLabel } = useLlm()
+  const [showProviders, setShowProviders] = useState(false)
+  // A backend is usable when either a local model is loaded or a remote
+  // provider is configured; agent mode is wired up later.
+  const hasBackend = llmMode === 'local' ? !!activeModelName : llmMode === 'remote' ? !!llmClient : false
   const { value: customModels } = useStoredCustomModels()
   const { value: completionParams, setValue: setCompletionParams } = useStoredCompletionParams()
   const { value: ttsParams } = useStoredTTSParams()
@@ -318,10 +325,8 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   }
 
   useEffect(() => {
-    if (activeModelName) {
-      setIsReadOnly(false)
-    }
-  }, [activeModelName])
+    setIsReadOnly(!hasBackend)
+  }, [hasBackend])
 
   const handleLoadConversation = (conv: Conversation) => {
     currentConvIdRef.current = conv.id
@@ -331,7 +336,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     setStreamingReasoning('')
     streamingHtmlCodeRef.current = ''
     setShowHistory(false)
-    setIsReadOnly(!activeModelName)
+    setIsReadOnly(!hasBackend)
   }
 
   const handleDeleteConversation = (id: string) => {
@@ -510,7 +515,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       return ''
     }
 
-    if (!context) throw new Error('No model loaded')
+    if (!llmClient) throw new Error('No model loaded')
 
     if (msg.type === 'aiChat') {
       const systemPrompt = msg.systemPrompt || 'You are a helpful assistant.'
@@ -519,8 +524,8 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
         ...(msg.messages || []).map((m: any) => ({ role: m.role, content: m.content })),
       ]
       const completionParams = { messages: allMessages }
-      const { promise } = await context.parallel.completion(completionParams, (_reqId: number, data: any) => {
-        const content = data.content || ''
+      const { promise } = await llmClient.start(completionParams, (delta) => {
+        const content = delta.content || ''
         if (content) {
           postMessage({ id: msg.requestId, type: 'chunk', text: content })
         }
@@ -533,7 +538,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
 
     if (msg.type === 'repairJSON') {
       const repairPrompt = `Fix the following JSON to be valid. Return ONLY the fixed JSON, no explanation.\n\n${msg.jsonString}`
-      const { promise } = await context.parallel.completion(
+      const { promise } = await llmClient.start(
         { messages: [{ role: 'system', content: 'You fix JSON. Return only the fixed JSON.' }, { role: 'user', content: repairPrompt }] },
         () => {},
       )
@@ -588,7 +593,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     assistantId: string,
     project: { id: string; name: string },
   ) => {
-    if (!context) { Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage); return }
+    if (!llmClient) { Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage); return }
 
     setIsStreaming(true)
     autoExpandedRef.current = false
@@ -627,7 +632,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           setMessages(prev => [...prev, newMsg])
         }
 
-        const completionResult = await context.completion(
+        const { promise: completionPromise } = await llmClient.start(
           { ...params, messages: allMessages, tools: FILE_TOOLS, tool_choice: 'auto', reasoning_format: 'auto' },
           (_data: any) => {
             const content = _data.content || ''
@@ -647,6 +652,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
             }
           },
         )
+        const completionResult = await completionPromise
 
         const finalContent = completionResult.interrupted
           ? completionResult.text
@@ -748,7 +754,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     userText: string,
     assistantId: string,
   ) => {
-    if (!context) { Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage); return }
+    if (!llmClient) { Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage); return }
     setIsStreaming(true)
     autoExpandedRef.current = false
 
@@ -761,9 +767,9 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       ]
 
       const params = completionParams || {}
-      const { promise, stop } = await context.parallel.completion(
+      const { promise, stop } = await llmClient.start(
         { ...params, messages: allMessages, reasoning_format: 'auto' },
-        (_reqId: number, data: any) => {
+        (data) => {
           const reasoningContent = data.reasoning_content || ''
           const content = data.content || ''
           if (reasoningContent) {
@@ -826,7 +832,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     const media = mediaOverride || pendingMedia
     if ((!text && !media) || isStreaming) return
 
-    if (!context) {
+    if (!llmClient) {
       Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage)
       return
     }
@@ -992,9 +998,9 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       ]
 
       const params = completionParams || {}
-      const { promise, stop } = await context.parallel.completion(
+      const { promise, stop } = await llmClient.start(
         { ...params, messages: allMessages, reasoning_format: 'auto' },
-        (_reqId: number, data: any) => {
+        (data) => {
           if (processingImageRef.current) processingImageRef.current = false
           const reasoningContent = data.reasoning_content || ''
           let content = data.content || ''
@@ -1117,9 +1123,9 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       ]
 
       const params = completionParams || {}
-      const { promise, stop } = await context.parallel.completion(
+      const { promise, stop } = await llmClient.start(
         { ...params, messages: allMessages, reasoning_format: 'auto' },
-        (_reqId: number, data: any) => {
+        (data) => {
           const reasoningContent = data.reasoning_content || ''
           let content = data.content || ''
           if (reasoningContent || /<think>/i.test(content)) {
@@ -1346,7 +1352,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   const regenerateFromIndex = useCallback(async (userMsgIndex: number) => {
     const userMsg = messages[userMsgIndex]
     if (!userMsg || userMsg.role !== 'user') return
-    if (!context) {
+    if (!llmClient) {
       Alert.alert(t.chat.noModelTitle, t.chat.noModelMessage)
       return
     }
@@ -1409,9 +1415,9 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       ]
 
       const params = completionParams || {}
-      const { promise, stop } = await context.parallel.completion(
+      const { promise, stop } = await llmClient.start(
         { ...params, messages: allMessages, reasoning_format: 'auto' },
-        (_reqId: number, data: any) => {
+        (data) => {
           const reasoningContent = data.reasoning_content || ''
           let content = data.content || ''
           if (reasoningContent || /<think>/i.test(content)) {
@@ -1706,7 +1712,11 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           </View>
         }
       />
-      <ModelSelectorBar activeModelName={activeModelName} onPress={() => navigation.navigate('ModelTab')} />
+      <ModelSelectorBar
+        activeModelName={activeModelName}
+        onPress={() => navigation.navigate('ModelTab')}
+        onManageProviders={() => setShowProviders(true)}
+      />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'padding'}
@@ -2129,6 +2139,8 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
         onUseResults={handleMetasoResults}
         onClose={() => setShowMetasoModal(false)}
       />
+
+      <ProviderManagerModal visible={showProviders} onClose={() => setShowProviders(false)} />
     </SafeAreaView>
   )
 }

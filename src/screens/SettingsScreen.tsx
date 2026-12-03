@@ -6,6 +6,8 @@ import { useI18n } from '../contexts/I18nContext'
 import type { Language } from '../i18n/types'
 import AppHeader from '../components/AppHeader'
 import SettingsSection from '../components/SettingsSection'
+import ProviderManagerModal from '../components/ProviderManagerModal'
+import { useLlm } from '../contexts/LlmContext'
 import { BuildInfo, getBackendDevicesInfo } from '../../modules/llama.rn/src'
 import { LLAMA_RN_VERSION } from '../utils/backendVersion'
 import { loadSearchEngine, saveSearchEngine, loadTavilyApiKey, saveTavilyApiKey } from '../features/websearch/utils/searchStorage'
@@ -17,6 +19,8 @@ import Speech from '@mhpdev/react-native-speech'
 
 export default function SettingsScreen({ navigation }: { navigation: any }) {
   const { theme, themeMode, setThemeMode } = useTheme()
+  const { providers } = useLlm()
+  const [showProviders, setShowProviders] = useState(false)
   const { t, language, setLanguage } = useI18n()
   const colors = theme.colors
 
@@ -141,6 +145,30 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
               </TouchableOpacity>
             ))}
           </View>
+        </SettingsSection>
+
+        <SettingsSection title={t.llm.providers}>
+          <TouchableOpacity
+            style={styles.settingItem}
+            onPress={() => setShowProviders(true)}
+          >
+            <View style={styles.settingLeft}>
+              <View style={[styles.iconContainer, { backgroundColor: colors.card }]}>
+                <Text style={{ fontSize: 22 }}>🔌</Text>
+              </View>
+              <View style={styles.settingTextContainer}>
+                <Text style={[styles.settingText, { color: colors.text }]}>
+                  {t.llm.providers}
+                </Text>
+                <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                  {providers.length > 0
+                    ? `${providers.length} · ${providers.map(p => p.name).join(', ')}`
+                    : t.llm.providersDesc}
+                </Text>
+              </View>
+            </View>
+            <Text style={{ color: colors.textSecondary, fontSize: 20 }}>›</Text>
+          </TouchableOpacity>
         </SettingsSection>
 
         <SettingsSection title={t.settings.examples}>
@@ -423,6 +451,8 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
             </View>
           </TouchableOpacity>
         </Modal>
+
+        <ProviderManagerModal visible={showProviders} onClose={() => setShowProviders(false)} />
       </ScrollView>
     </SafeAreaView>
   )
