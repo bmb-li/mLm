@@ -67,3 +67,13 @@ No port, no pairing code, no bearer token: nothing else on the device can reach
 the agent. The HTTP gateway (`zeroclaw gateway start --port N`) still exists and
 `buildGatewayStartCommand` / `buildPaircodeCommand` keep it usable for debugging,
 but it is not on the default path.
+
+## Device-validated notes (Redmi K70 Pro, Android 15, no root)
+
+| Finding | Why it matters |
+| --- | --- |
+| `--link2symlink` is **required** | Android denies `link()` for app data; without the flag `dpkg` fails with `error creating new backup file '/var/lib/dpkg/status-old': Permission denied` and `apt-get install` aborts after unpacking |
+| The rootfs needs a CA bundle | `ubuntu-base` ships no trust store, so every HTTPS call fails with `curl: (77) error setting certificate file`. The installer builds `etc/ssl/certs/ca-certificates.crt` from `/system/etc/security/cacerts` (149 certs, ~770 KB), which makes `git clone https://` and HTTPS APIs work |
+| `apt-get update` pulls ~210 MB of indexes | The rootfs grows from ~297 MB to ~500 MB after the first update; worth a "clean" action later |
+
+Verified end to end on device: install → `uname -a` shows `6.8.0-PRoot-mLm`, `id -u` is 0, `apt-get update` + `apt-get install -y curl git` succeed, `git --version` works and an HTTPS request returns 200 from inside the guest.

@@ -630,6 +630,7 @@ export type TranslationStrings = {
     localUnavailable: string
     remoteUnavailable: string
     manageProviders: string
+    presets: string
   }
   vm: {
     title: string

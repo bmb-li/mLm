@@ -14,6 +14,7 @@ import {
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import { useLlm } from '../contexts/LlmContext'
+import { PROVIDER_PRESETS, applyPreset, type ProviderPreset } from '../services/llm/presets'
 import {
   createProviderId,
   fetchProviderModels,
@@ -62,6 +63,11 @@ export default function ProviderManagerModal({ visible, onClose }: ProviderManag
 
   const startCreate = useCallback(() => {
     setDraft({ ...emptyDraft(), id: createProviderId() })
+    setStatus({ kind: 'idle' })
+  }, [])
+
+  const startFromPreset = useCallback((preset: ProviderPreset) => {
+    setDraft(applyPreset({ ...emptyDraft(), id: createProviderId() }, preset))
     setStatus({ kind: 'idle' })
   }, [])
 
@@ -151,11 +157,30 @@ export default function ProviderManagerModal({ visible, onClose }: ProviderManag
         ))
       )}
 
+      <Text style={[styles.formLabel, { color: colors.textSecondary }]}>{t.llm.presets}</Text>
+      <View style={styles.chips}>
+        {PROVIDER_PRESETS.map(preset => (
+          <TouchableOpacity
+            key={preset.id}
+            style={[styles.presetChip, { borderColor: colors.border }]}
+            onPress={() => startFromPreset(preset)}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.presetName, { color: colors.text }]}>{preset.name}</Text>
+            {preset.hint ? (
+              <Text style={[styles.presetHint, { color: colors.textSecondary }]} numberOfLines={1}>
+                {preset.hint}
+              </Text>
+            ) : null}
+          </TouchableOpacity>
+        ))}
+      </View>
+
       <TouchableOpacity
-        style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+        style={[styles.secondaryBtn, { borderColor: colors.border, marginTop: 10 }]}
         onPress={startCreate}
       >
-        <Text style={styles.primaryBtnText}>+ {t.llm.addProvider}</Text>
+        <Text style={[styles.secondaryBtnText, { color: colors.text }]}>+ {t.llm.addProvider}</Text>
       </TouchableOpacity>
     </>
   )
@@ -430,6 +455,22 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 12,
+  },
+  presetChip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minWidth: 150,
+    flexGrow: 1,
+  },
+  presetName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  presetHint: {
+    fontSize: 11,
+    marginTop: 2,
   },
   switchRow: {
     flexDirection: 'row',

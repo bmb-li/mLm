@@ -628,6 +628,7 @@ const en: TranslationStrings = {
     localUnavailable: 'No local model loaded. Load one in the Models tab first.',
     remoteUnavailable: 'No remote provider configured',
     manageProviders: 'Manage providers',
+    presets: 'Quick add',
   },
   vm: {
     title: 'Virtual machine',

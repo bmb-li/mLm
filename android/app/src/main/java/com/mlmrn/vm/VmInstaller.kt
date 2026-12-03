@@ -57,6 +57,7 @@ class VmInstaller(
         writeDpkgConfig()
         writeSystemFiles()
         registerUser()
+        installCaCertificates()
         installAgentBinary()
         fixPermissions()
 
@@ -207,6 +208,40 @@ class VmInstaller(
         paths.guest("etc/group").appendIfMissing(name, "$name:x:$uid:\n")
         paths.guest("etc/group").appendIfMissing("aid_inet", "aid_inet:x:3003:\n")
         paths.guest("etc/gshadow").appendIfMissing(name, "$name:*::\n")
+    }
+
+    /**
+     * ubuntu-base ships no trust store, so HTTPS (git clone, pip, curl) fails
+     * with "error setting certificate file". Android's own CA directory is
+     * world readable, so bundle it once instead of asking apt for
+     * ca-certificates (which would need a network round trip during install).
+     */
+    private fun installCaCertificates() {
+        val target = paths.guest("etc/ssl/certs/ca-certificates.crt")
+        if (target.exists() && target.length() > 0) return
+
+        val sources = listOf(
+            File("/system/etc/security/cacerts"),
+            File("/apex/com.android.conscrypt/cacerts"),
+        )
+        val pem = StringBuilder()
+        for (dir in sources) {
+            val files = dir.listFiles() ?: continue
+            files.sortedBy { it.name }.forEach { file ->
+                if (!file.isFile) return@forEach
+                try {
+                    val text = file.readText()
+                    if (text.contains("BEGIN CERTIFICATE")) pem.append(text.trimEnd()).append('\n')
+                } catch (_: Throwable) {
+                }
+            }
+            if (pem.isNotEmpty()) break
+        }
+
+        if (pem.isEmpty()) return
+        target.parentFile?.mkdirs()
+        target.writeText(pem.toString())
+        target.setReadable(true, false)
     }
 
     private fun installAgentBinary() {

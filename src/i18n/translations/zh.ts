@@ -617,6 +617,7 @@ const zh: TranslationStrings = {
     localUnavailable: '本地模型未加载，请先在模型页加载模型',
     remoteUnavailable: '尚未配置远程提供商',
     manageProviders: '管理提供商',
+    presets: '快速添加',
   },
   vm: {
     title: '虚拟机',

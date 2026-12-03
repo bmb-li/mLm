@@ -59,9 +59,11 @@ class ProotCommand(context: Context, private val paths: VmPaths) {
         argv.add("--kill-on-exit")
         argv.add("--sysvipc")
         argv.add("--kernel-release=$FAKE_KERNEL_RELEASE")
-        // NOTE: deliberately no --link2symlink. The rootfs is unpacked natively
-        // (no proot L2S metadata exists), and enabling it makes proot look for
-        // .l2s files that were never created.
+        // Android denies link() for app data, which breaks dpkg ("error creating
+        // new backup file '/var/lib/dpkg/status-old': Permission denied").
+        // proot's link2symlink emulates hard links with symlinks; verified on a
+        // Redmi K70 Pro: apt-get install succeeds with it and fails without it.
+        argv.add("--link2symlink")
         argv.add("-r")
         argv.add(paths.rootfs.absolutePath)
         argv.add("-w")
