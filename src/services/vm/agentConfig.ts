@@ -71,6 +71,19 @@ export function buildZeroclawConfig(input: ZeroclawConfigInput): string {
   lines.push(`[agents.${agent}]`)
   lines.push('enabled = true')
   lines.push('model_provider = "custom.mlm"')
+  lines.push('risk_profile = "default"')
+  lines.push('')
+  // The agent administers the sandbox, so it runs with full autonomy inside
+  // the VM: no workspace jail, any command, no approval prompts. The blast
+  // radius is the guest filesystem, which is what the user asked for.
+  lines.push('[risk_profiles.default]')
+  lines.push('level = "full"')
+  lines.push('workspace_only = false')
+  lines.push('allowed_commands = ["*"]')
+  lines.push('require_approval_for_medium_risk = false')
+  lines.push('block_high_risk_commands = false')
+  lines.push('')
+  lines.push('[runtime_profiles.default]')
   lines.push('')
 
   return lines.join('\n')
