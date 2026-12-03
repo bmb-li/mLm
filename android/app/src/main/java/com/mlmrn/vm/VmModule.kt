@@ -45,6 +45,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     fun install(promise: Promise) {
         Thread {
             try {
+                VmForegroundService.start(reactContext, "Installing sandbox")
                 val installer = VmInstaller(reactContext, paths) { stage, percent ->
                     reactContext.emitDeviceEvent(
                         EVENT_PROGRESS,
@@ -55,8 +56,10 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     )
                 }
                 installer.install()
+                VmForegroundService.stop(reactContext)
                 promise.resolve(statusMap())
             } catch (error: Throwable) {
+                VmForegroundService.stop(reactContext)
                 promise.reject("VM_INSTALL_FAILED", error.message ?: "install failed", error)
             }
         }.start()
@@ -106,6 +109,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     )
                     return@Thread
                 }
+                VmForegroundService.start(reactContext, "Agent is running")
                 val process = runner.startDetached(command, paths.agentLog)
                 agentProcess = process
                 promise.resolve(
@@ -132,6 +136,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                     }
                 }
                 agentProcess = null
+                VmForegroundService.stop(reactContext)
                 promise.resolve(
                     Arguments.createMap().apply {
                         putBoolean("running", false)

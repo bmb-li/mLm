@@ -8,7 +8,10 @@ ignores `*.so` and `assets/`), so run the fetch script once per clone.
 | File | Origin | Licence | Committed |
 | --- | --- | --- | --- |
 | `rootfs.tar.gz` | [Ubuntu Base 24.04 arm64](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/) | Ubuntu component licences (GPL-compatible mix) | no — fetch it |
-| `zeroclaw` (optional) | [zeroclaw-labs/zeroclaw](https://github.com/zeroclaw-labs/zeroclaw) `aarch64-unknown-linux-musl` build | MIT OR Apache-2.0 | no — fetch it |
+| `zeroclaw` | [zeroclaw-labs/zeroclaw](https://github.com/zeroclaw-labs/zeroclaw) `aarch64-unknown-linux-musl` build (static) | MIT OR Apache-2.0 | no — fetch it |
+
+> The agent must be the **musl static** build. It runs inside the Ubuntu guest, so
+> the `aarch64-linux-android` (bionic) release cannot execute there.
 
 Everything else lives in `android/app/src/main/jniLibs/arm64-v8a/`:
 
@@ -25,3 +28,26 @@ a `zeroclaw` binary here if you want the agent pre-installed).
 proot and the rootfs programs are separate executables started as child
 processes of this app, not linked into it; sources are available from the
 upstream projects listed above.
+## Build step
+
+```bash
+./scripts/fetch-vm-assets.sh          # once per clone: proot + rootfs + agent
+./scripts/fetch-vm-assets.sh --force  # refresh everything
+./scripts/fetch-vm-assets.sh --no-agent
+```
+
+Then build as usual. Nothing is compiled from source: proot comes from Termux
+packages and the rootfs/agent are prebuilt archives.
+
+## Runtime layout
+
+```
+files/vm/root      Ubuntu rootfs (proot -r target), fully app-private
+files/vm/home      bind mounted at /root/home inside the guest
+files/vm/tmp       bind mounted at /dev/shm
+files/vm/config    resolv.conf, fake /proc and /sys entries
+files/vm/logs      agent.log (streamed stdout/stderr of the agent)
+```
+
+`VmForegroundService` runs while the sandbox is installing or the agent is
+working, holding a partial wake lock so the process is not reclaimed.

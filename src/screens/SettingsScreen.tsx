@@ -419,7 +419,7 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
                   {t.settings.version}
                 </Text>
                 <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
-                  {`mLm 0.5.4 (llama.rn v${LLAMA_RN_VERSION} b${BuildInfo.number})`}
+                  {`mLm 0.6.0 (llama.rn v${LLAMA_RN_VERSION} b${BuildInfo.number})`}
                 </Text>
               </View>
             </View>

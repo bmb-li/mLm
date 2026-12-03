@@ -6,6 +6,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useModelContext } from './ModelContext'
+import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import { AcpClient } from '../services/agent/AcpClient'
 import { createAgentClient } from '../services/agent/agentClient'
 import {
@@ -86,6 +87,23 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     reload().catch(() => setReady(true))
   }, [reload])
+
+  // Switching to agent mode is the user's "boot the VM" gesture: make sure the
+  // agent runtime is actually running and pointed at this app's server.
+  useEffect(() => {
+    if (selection.mode !== 'agent') return
+    let cancelled = false
+    ensureAgentRunning(activeModelName || 'default')
+      .then(result => {
+        if (!cancelled && result.reason === 'failed') {
+          console.warn('[llm] agent auto-start failed:', result.error)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [selection.mode, activeModelName])
 
   const activeProvider = useMemo(() => {
     if (selection.mode !== 'remote') return null

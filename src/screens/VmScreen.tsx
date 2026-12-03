@@ -22,6 +22,7 @@ import {
 } from '../services/vm/agentConfig'
 import { useLlm } from '../contexts/LlmContext'
 import { loadServerSettings } from '../services/tcp/serverSettings'
+import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import {
   getVmStatus,
   installVm,
@@ -76,13 +77,20 @@ export default function VmScreen() {
     try {
       const next = await installVm()
       setStatus(next)
-      setMessage({ kind: 'ok', text: t.vm.installed })
+      // Booting the VM implies booting the agent.
+      const agent = await ensureAgentRunning(activeModelId || 'default')
+      await refresh()
+      setMessage(
+        agent.running
+          ? { kind: 'ok', text: t.vm.running }
+          : { kind: 'ok', text: t.vm.installed },
+      )
     } catch (error: any) {
       setMessage({ kind: 'error', text: error?.message || String(error) })
     } finally {
       setBusy(null)
     }
-  }, [t])
+  }, [activeModelId, refresh, t])
 
   const handleStart = useCallback(async () => {
     setBusy('start')

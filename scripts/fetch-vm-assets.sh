@@ -25,13 +25,23 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 JNI_DIR="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
 ROOTFS_DIR="$ROOT/android/app/src/main/assets/vm"
 ROOTFS_FILE="$ROOTFS_DIR/rootfs.tgz"
+AGENT_FILE="$ROOTFS_DIR/zeroclaw"
 
 TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
 DEB_ARCH="aarch64"
 UBUNTU_ROOTFS="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz"
+# Static musl build: it runs inside the glibc Ubuntu guest, so the Android
+# (bionic) build would not work here.
+AGENT_URL="https://gh-proxy.com/https://github.com/zeroclaw-labs/zeroclaw/releases/latest/download/zeroclaw-aarch64-unknown-linux-musl.tar.gz"
 
 FORCE=0
-[ "${1:-}" = "--force" ] && FORCE=1
+WITH_AGENT=1
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    --no-agent) WITH_AGENT=0 ;;
+  esac
+done
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -100,6 +110,26 @@ else
   curl -fL --retry 3 --retry-all-errors "$UBUNTU_ROOTFS" -o "$ROOTFS_FILE.part"
   mv "$ROOTFS_FILE.part" "$ROOTFS_FILE"
   log "saved: $(du -h "$ROOTFS_FILE" | cut -f1)"
+fi
+
+if [ "$WITH_AGENT" = "1" ]; then
+  echo "==> agent runtime (zeroclaw, musl static)"
+  if [ "$FORCE" = "0" ] && [ -s "$AGENT_FILE" ]; then
+    log "already present: $(du -h "$AGENT_FILE" | cut -f1)"
+  else
+    log "downloading zeroclaw aarch64 musl (~35 MB)"
+    curl -fL --retry 3 --retry-all-errors "$AGENT_URL" -o "$TMP_DIR/zeroclaw.tar.gz"
+    tar -xzf "$TMP_DIR/zeroclaw.tar.gz" -C "$TMP_DIR" zeroclaw 2>/dev/null \
+      || tar -xzf "$TMP_DIR/zeroclaw.tar.gz" -C "$TMP_DIR"
+    if [ -f "$TMP_DIR/zeroclaw" ]; then
+      install -m 0755 "$TMP_DIR/zeroclaw" "$AGENT_FILE"
+      log "installed: $(du -h "$AGENT_FILE" | cut -f1)"
+    else
+      echo "WARN: zeroclaw binary not found inside the release archive" >&2
+    fi
+  fi
+else
+  log "skipping agent runtime (--no-agent)"
 fi
 
 echo "==> done"

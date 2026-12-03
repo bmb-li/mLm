@@ -17,6 +17,18 @@
 
 ## Build Commands
 
+### VM assets (once per clone)
+
+The embedded Linux sandbox needs three prebuilt artefacts that are not committed
+(`*.so` and `assets/` are gitignored): the proot runtime, the Ubuntu rootfs and
+the zeroclaw agent binary.
+
+```bash
+./scripts/fetch-vm-assets.sh   # ~80 MB total, no compilation
+```
+
+Without it the build still succeeds but "虚拟机" reports missing assets.
+
 ### Debug APK (safe workflow, no C++ build from source)
 
 ```bash
