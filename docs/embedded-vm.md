@@ -51,3 +51,19 @@ files/vm/logs      agent.log (streamed stdout/stderr of the agent)
 
 `VmForegroundService` runs while the sandbox is installing or the agent is
 working, holding a partial wake lock so the process is not reclaimed.
+
+## How the app talks to the agent
+
+`zeroclaw acp` serves ACP (JSON-RPC 2.0) on its own stdin/stdout, so the
+transport is the process pipes:
+
+```
+chat UI → LlmClient(agent) → AcpClient → stdioTransport → VmModule.writeAgentStdin
+                                 ^                              |
+                                 └── VmAgentStdout events ◄─────┘
+```
+
+No port, no pairing code, no bearer token: nothing else on the device can reach
+the agent. The HTTP gateway (`zeroclaw gateway start --port N`) still exists and
+`buildGatewayStartCommand` / `buildPaircodeCommand` keep it usable for debugging,
+but it is not on the default path.
