@@ -299,6 +299,13 @@ if (callbacks.onComplete) {
 - **关键校验**：`strings libggml-htp-vXX.so | grep hwinfo` 应命中（新 IDL）；旧 skel 为 0 命中
 - 删除遗留的 `libggml-htp-v69.so`（v69 后端不再支持，脚本明确不构建 v69）
 
+**skel 重建判定（不要只看 IDL！）**：skel 与主机侧的耦合面是**整个 `vendor/llama.cpp/ggml/src/ggml-hexagon/`**，不只是 `htp_iface.idl`。`htp/htp-ops.h` 里 op/type/flag 的**枚举值**一旦插入新项，其后所有编号都会平移，旧 skel 会把 op ID 解读错。判据：
+
+```bash
+# 有输出 = 必须重建 skel（每次升级都跑一次）
+git diff <旧tag> <新tag> -- vendor/llama.cpp/ggml/src/ggml-hexagon/
+```
+
 **IDL 变更记录（决定是否需要重建 skel）**：
 | 版本 | IDL 变更 | 是否需重建 |
 |---|---|---|
@@ -308,8 +315,8 @@ if (callbacks.onComplete) {
 | rc.9 | `start()` 新增 `vtcm_size`（`n_hmx` 之后、`max_vmem` 之前）| **是** |
 | rc.10 | 无 | 否（可复用 rc.9 的 skel）|
 | rc.11 | 无（llama.cpp b12292）| 否（可复用 rc.9 的 skel）|
-| rc.12 | 无（llama.cpp b12445；新增 video_url 原生支持）| 否（可复用 rc.9 的 skel）|
-| rc.13 | 无（llama.cpp b12910；上游改为 scripts/patches 自动 rebase）| 否（可复用 rc.9 的 skel）|
+| rc.12 | IDL 无变化，**但 `htp-ops.h` 新增 `HTP_OP_SSM_SCAN` / `HTP_OP_TIMESTEP_EMBEDDING` 及 Q5_0/IQ2_XXS/NVFP4 类型** | **是**（枚举平移）|
+| rc.13 | IDL 无变化，**但 `htp-ops.h` 新增 `HTP_TYPE_F8_E4M3`、`HTP_OP_MUL_MAT_NX_GLU` / `HTP_OP_MUL_ID`、`HTP_TENSOR_LOWERED_F16`**；htp 后端 118 个文件重写 | **是** |
 
 **⚠️ 升级 llama.rn 后必须重新编译 skel**：skel 固件与主机后端 IDL 强耦合，每次 llama.cpp sync 都可能改 IDL。若 HTP 卡 80%，先 `git diff <旧tag> <新tag> -- vendor/llama.cpp/ggml/src/ggml-hexagon/htp/htp_iface.idl`，有变更就必须重建 skel。
 
@@ -319,6 +326,11 @@ if (callbacks.onComplete) {
 > **rc.8 起 `HTP_LIBS` 新增 `libggml-htp-v85.so`** —— 升级 rc.8 时必须把 v85 skel 一并编入 `assets/ggml-hexagon/`，否则 NPU 完全不可用。校验：`assets` 里的 skel 列表应与 `RNLlama.java` 的 `HTP_LIBS` 完全一致。
 
 **⚠️ rc.8 build.gradle 的 Hexagon 探测**：`modules/llama.rn/android/build.gradle` 硬编码检查 `~/.hexagon-sdk/6.7.0.0` + `tools/HEXAGON_TOOLS/21.0.04`，命中则打印 `✅ Hexagon SDK detected — enabling DSP build` 并给 CMake 传 `-DHEXAGON_SDK_ROOT`。在 `RNLLAMA_BUILD_FROM_SOURCE=OFF`（本项目默认）下，这**只影响薄 JNI 桥的一个编译宏**（`-DGGML_USE_HEXAGON`），**不会**编译 llama.cpp/hexagon 主机源码；预编译字库路径不变。
+
+**旧 skel + 新主机的崩溃特征**（要和『卡 80%』区分开）：加载即 SIGABRT，日志出现
+`ggml-hexagon.cpp:3123: ggml-hex: HTP0 get-tensor-async failed : dsp-error INVAL-PARAMS`，
+backtrace 为 `common_init_from_params` → `llama_context::decode` → `ggml_abort`。
+这是主机侧 op 枚举与 skel 不一致，**重建 skel 即可解决**，与模型或量化无关。
 
 **验证日志特征**（`adb logcat | grep rnllama`）：
 - `load_tensors: layer N assigned to device HTP1`、`llama_kv_cache: layer N: dev = HTP1` → 层已上 NPU
