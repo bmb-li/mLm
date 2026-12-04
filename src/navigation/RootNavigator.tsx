@@ -5,6 +5,7 @@ import ExamplesGalleryScreen from '../screens/ExamplesGalleryScreen'
 import ServerLogsScreen from '../screens/ServerLogsScreen'
 import APISetupScreen from '../screens/APISetupScreen'
 import VmScreen from '../screens/VmScreen'
+import TerminalScreen from '../screens/TerminalScreen'
 import MultimodalScreen from '../screens/MultimodalScreen'
 import TextCompletionScreen from '../screens/TextCompletionScreen'
 import ToolCallsScreen from '../screens/ToolCallsScreen'
@@ -116,6 +117,11 @@ export default function RootNavigator() {
         name="Vm"
         component={VmScreen}
         options={{ title: 'Virtual Machine' }}
+      />
+      <Stack.Screen
+        name="Terminal"
+        component={TerminalScreen}
+        options={{ title: 'Terminal' }}
       />
       <Stack.Screen
         name="AppGallery"

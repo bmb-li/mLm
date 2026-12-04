@@ -36,7 +36,7 @@ import {
 } from '../services/vm/VmBridge'
 import type { VmStatus } from '../services/vm/types'
 
-export default function VmScreen() {
+export default function VmScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
   const { t } = useI18n()
   const { activeModelId } = useLlm()
@@ -46,8 +46,6 @@ export default function VmScreen() {
   const [busy, setBusy] = useState<'install' | 'start' | 'stop' | 'check' | 'run' | null>(null)
   const [progress, setProgress] = useState(0)
   const [log, setLog] = useState('')
-  const [command, setCommand] = useState('uname -a')
-  const [consoleOut, setConsoleOut] = useState('')
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const mounted = useRef(true)
 
@@ -134,7 +132,6 @@ export default function VmScreen() {
     setMessage(null)
     try {
       const result = await runInVm(buildSelfCheckCommand(), 60_000)
-      setConsoleOut(result.output)
       setMessage(
         result.exitCode === 0
           ? { kind: 'ok', text: t.vm.checkOk }
@@ -147,23 +144,6 @@ export default function VmScreen() {
     }
   }, [t])
 
-  const handleRun = useCallback(async () => {
-    const value = command.trim()
-    if (!value) return
-    setBusy('run')
-    try {
-      const result = await runInVm(value, 120_000)
-      setConsoleOut(previous => {
-        const header = `$ ${value}\n`
-        const body = result.output || `(exit ${result.exitCode})`
-        return `${previous ? `${previous}\n\n` : ''}${header}${body}`
-      })
-    } catch (error: any) {
-      setMessage({ kind: 'error', text: error?.message || String(error) })
-    } finally {
-      setBusy(null)
-    }
-  }, [command])
 
   const handleLog = useCallback(async () => {
     const text = await readVmLog(200)
@@ -278,37 +258,14 @@ export default function VmScreen() {
         </SettingsSection>
 
         {installed && (
-          <SettingsSection title={t.vm.console}>
-            <View style={styles.consoleRow}>
-              <TextInput
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-                value={command}
-                onChangeText={setCommand}
-                placeholder={t.vm.consolePlaceholder}
-                placeholderTextColor={colors.textSecondary}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <TouchableOpacity
-                style={[styles.smallButton, { backgroundColor: colors.primary }]}
-                onPress={handleRun}
-                disabled={busy === 'run'}
-              >
-                <Text style={styles.buttonText}>{t.vm.run}</Text>
-              </TouchableOpacity>
-            </View>
-            {consoleOut ? (
-              <ScrollView style={[styles.output, { borderColor: colors.border }]} nestedScrollEnabled>
-                <Text style={[styles.mono, { color: colors.text }]} selectable>
-                  {consoleOut}
-                </Text>
-              </ScrollView>
-            ) : null}
-            {consoleOut ? (
-              <TouchableOpacity onPress={() => setConsoleOut('')} style={styles.clearRow}>
-                <Text style={[styles.value, { color: colors.primary }]}>{t.vm.clear}</Text>
-              </TouchableOpacity>
-            ) : null}
+          <SettingsSection title={t.vm.terminal}>
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: colors.primary }]}
+              onPress={() => navigation.navigate('Terminal')}
+            >
+              <Text style={styles.buttonText}>▸ {t.vm.openTerminal}</Text>
+            </TouchableOpacity>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>{t.vm.terminalWelcome}</Text>
           </SettingsSection>
         )}
 

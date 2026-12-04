@@ -655,6 +655,14 @@ const en: TranslationStrings = {
     agentHint: 'The agent talks to the on-device inference server at 127.0.0.1:8889',
     installHint: 'First run unpacks the bundled Ubuntu rootfs. No network needed.',
     unavailable: 'The VM is not supported on this platform',
+    terminal: 'Terminal',
+    terminalWelcome: 'Connected to Linux inside the VM (no PTY: full-screen TUIs are unavailable)',
+    terminalStarting: 'Starting shell...',
+    terminalPlaceholder: 'Type a command and press enter',
+    terminalConnected: '● connected',
+    terminalDisconnected: '○ disconnected',
+    terminalRestart: 'Restart shell',
+    openTerminal: 'Open terminal',
   },
 }
 

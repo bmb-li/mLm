@@ -123,11 +123,12 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     }
   }, [selection.mode, activeModelName, server.state.isRunning])
 
+  // The provider manager shows which provider is selected even while another
+  // mode is active, so resolve it regardless of the current mode.
   const activeProvider = useMemo(() => {
-    if (selection.mode !== 'remote') return null
     const explicit = providers.find(p => p.id === selection.providerId)
     return explicit || providers[0] || null
-  }, [providers, selection.mode, selection.providerId])
+  }, [providers, selection.providerId])
 
   const client = useMemo<LlmClient | null>(() => {
     if (selection.mode === 'remote') {

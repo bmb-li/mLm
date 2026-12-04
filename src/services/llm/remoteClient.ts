@@ -31,6 +31,35 @@ function authHeaders(provider: RemoteProvider): Record<string, string> {
   }
 }
 
+/**
+ * Remote providers report token usage but no timings, while the chat UI shows
+ * prompt/generation speed from `timings` only. Derive the same shape from wall
+ * clock measurements so both backends look identical.
+ */
+export function attachTimings(
+  result: LlmResult,
+  startedAt: number,
+  firstTokenAt: number,
+): LlmResult {
+  const finishedAt = Date.now()
+  const promptMs = Math.max(0, (firstTokenAt || finishedAt) - startedAt)
+  const generationMs = firstTokenAt ? Math.max(0, finishedAt - firstTokenAt) : 0
+  const promptTokens = result.usage?.prompt_tokens ?? 0
+  const predictedTokens = result.usage?.completion_tokens ?? 0
+
+  return {
+    ...result,
+    timings: {
+      prompt_n: promptTokens,
+      predicted_n: predictedTokens,
+      prompt_ms: promptMs,
+      predicted_ms: generationMs,
+      prompt_per_second: promptMs > 0 ? (promptTokens * 1000) / promptMs : 0,
+      predicted_per_second: generationMs > 0 ? (predictedTokens * 1000) / generationMs : 0,
+    },
+  }
+}
+
 function errorMessageFromBody(raw: string): string {
   if (!raw) return ''
   try {
@@ -84,6 +113,8 @@ function startStreaming({ url, provider, body, onToken, timeoutMs }: StreamArgs)
   stop: () => void
 } {
   const accumulator = new OpenAIStreamAccumulator()
+  const startedAt = Date.now()
+  let firstTokenAt = 0
   let settled = false
   let interrupted = false
   let received = 0
@@ -112,7 +143,7 @@ function startStreaming({ url, provider, body, onToken, timeoutMs }: StreamArgs)
     settled = true
     // Flush a trailing event that arrived without its blank-line terminator.
     settleFromBuffer(true)
-    resolvePromise(accumulator.finish({ interrupted }))
+    resolvePromise(attachTimings(accumulator.finish({ interrupted }), startedAt, firstTokenAt))
   }
 
   const settleFromBuffer = (flush: boolean) => {
@@ -128,6 +159,9 @@ function startStreaming({ url, provider, body, onToken, timeoutMs }: StreamArgs)
         continue
       }
       const delta = accumulator.push(payload)
+      if (!firstTokenAt && (delta.content || delta.reasoning_content)) {
+        firstTokenAt = Date.now()
+      }
       if (onToken && (delta.content || delta.reasoning_content)) onToken(delta)
     }
   }
@@ -171,7 +205,7 @@ function startStreaming({ url, provider, body, onToken, timeoutMs }: StreamArgs)
   xhr.onabort = () => {
     if (settled) return
     settled = true
-    resolvePromise(accumulator.finish({ interrupted: true }))
+    resolvePromise(attachTimings(accumulator.finish({ interrupted: true }), startedAt, firstTokenAt))
   }
 
   xhr.send(JSON.stringify(body))

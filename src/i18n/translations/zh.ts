@@ -644,6 +644,14 @@ const zh: TranslationStrings = {
     agentHint: '智能体启动后会连接本机推理服务（127.0.0.1:8889）',
     installHint: '首次使用需要解压内置的 Ubuntu 根文件系统，不需要联网',
     unavailable: '当前平台不支持虚拟机',
+    terminal: '终端',
+    terminalWelcome: '已连接到虚拟机内的 Linux（无 PTY，交互式全屏程序不可用）',
+    terminalStarting: '正在启动 shell…',
+    terminalPlaceholder: '输入命令，回车执行',
+    terminalConnected: '● 已连接',
+    terminalDisconnected: '○ 未连接',
+    terminalRestart: '重启 shell',
+    openTerminal: '启动终端',
   },
 }
 

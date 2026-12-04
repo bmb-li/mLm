@@ -25,6 +25,7 @@ export type RootStackParamList = {
   ServerLogs: undefined
   APISetup: undefined
   Vm: undefined
+  Terminal: undefined
   ChatHistory: undefined
   ModelSettings: undefined
   AppGallery: undefined

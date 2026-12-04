@@ -660,7 +660,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
             const reasoningContent = _data.reasoning_content || ''
           if (content || reasoningContent) {
             setMessages(prev => prev.map(msg =>
-                msg.id === loopId ? { ...msg, content, reasoningContent } : msg,
+                msg.id === loopId ? { ...msg, content, reasoningContent: reasoningContent || msg.reasoningContent } : msg,
               ))
             }
             if (content && content.includes('```html')) {
@@ -1030,7 +1030,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           }
           if (content || reasoningContent) {
             setMessages(prev => prev.map(msg =>
-              msg.id === assistantId ? { ...msg, content, reasoningContent } : msg,
+              msg.id === assistantId ? { ...msg, content, reasoningContent: reasoningContent || msg.reasoningContent } : msg,
             ))
           }
           // Streaming htmlCode extraction for live app preview
@@ -1154,7 +1154,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           }
           if (content || reasoningContent) {
             setMessages(prev => prev.map(msg =>
-              msg.id === assistantId ? { ...msg, content, reasoningContent } : msg,
+              msg.id === assistantId ? { ...msg, content, reasoningContent: reasoningContent || msg.reasoningContent } : msg,
             ))
           }
           if (reasoningContent && reasoningPreferenceRef.current && !autoExpandedRef.current) {
@@ -1446,7 +1446,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           }
           if (content || reasoningContent) {
             setMessages(prev => prev.map(msg =>
-              msg.id === assistantId ? { ...msg, content, reasoningContent } : msg,
+              msg.id === assistantId ? { ...msg, content, reasoningContent: reasoningContent || msg.reasoningContent } : msg,
             ))
           }
           if (reasoningContent && reasoningPreferenceRef.current && !autoExpandedRef.current) {
@@ -1510,6 +1510,15 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
     const genRate = formatRate(tData?.predicted_per_second)
     const promptLine = tData ? `Prompt: ${formatTokenCount(tData.prompt_n) || ''} ${formatDuration(tData.prompt_ms) || ''} ${formatRate(tData.prompt_per_second) || ''}`.trim() : ''
     const genLine = tData ? `Generation: ${formatTokenCount(tData.predicted_n) || ''} ${formatDuration(tData.predicted_ms) || ''} ${formatRate(tData.predicted_per_second) || ''}`.trim() : ''
+    // One-line summary always visible after a turn, so both local and remote
+    // replies show their throughput without an extra tap.
+    const summaryLine = tData
+      ? [
+          formatRate(tData.predicted_per_second) ? `out ${formatRate(tData.predicted_per_second)}` : '',
+          formatRate(tData.prompt_per_second) ? `in ${formatRate(tData.prompt_per_second)}` : '',
+          formatDuration(tData.predicted_ms) ? formatDuration(tData.predicted_ms) : '',
+        ].filter(Boolean).join(' · ')
+      : ''
     const isSelectable = selectableMsgId === item.id
 
     const handleLongPress = (e: any) => {

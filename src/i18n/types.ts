@@ -657,5 +657,13 @@ export type TranslationStrings = {
     agentHint: string
     installHint: string
     unavailable: string
+    terminal: string
+    terminalWelcome: string
+    terminalStarting: string
+    terminalPlaceholder: string
+    terminalConnected: string
+    terminalDisconnected: string
+    terminalRestart: string
+    openTerminal: string
   }
 }

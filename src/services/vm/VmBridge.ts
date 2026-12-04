@@ -14,6 +14,7 @@ import { EMPTY_STATUS } from './types'
 const MODULE_NAME = 'VmModule'
 export const VM_PROGRESS_EVENT = 'VmInstallProgress'
 export const VM_AGENT_STDOUT_EVENT = 'VmAgentStdout'
+export const VM_SHELL_OUTPUT_EVENT = 'VmShellOutput'
 
 interface NativeVmModule {
   getStatus(): Promise<VmStatus>
@@ -28,6 +29,9 @@ interface NativeVmModule {
   writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
   readGuestFile(relativePath: string): Promise<string | null>
   installWebAssets(): Promise<boolean>
+  startShell(): Promise<boolean>
+  writeShellInput(data: string): Promise<boolean>
+  stopShell(): Promise<boolean>
 }
 
 function getModule(): NativeVmModule | null {
@@ -158,6 +162,44 @@ export async function readVmFile(relativePath: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+// ── interactive shell ──────────────────────────────────────────────────────
+export async function startVmShell(): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.startShell()
+  } catch {
+    return false
+  }
+}
+
+export async function writeVmShellInput(data: string): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.writeShellInput(data)
+  } catch {
+    return false
+  }
+}
+
+export async function stopVmShell(): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.stopShell()
+  } catch {
+    return false
+  }
+}
+
+export function subscribeVmShellOutput(handler: (chunk: string) => void): () => void {
+  const subscription = DeviceEventEmitter.addListener(VM_SHELL_OUTPUT_EVENT, (event: any) => {
+    if (typeof event?.data === 'string') handler(event.data)
+  })
+  return () => subscription.remove()
 }
 
 export function subscribeVmProgress(handler: (progress: VmInstallProgress) => void): () => void {

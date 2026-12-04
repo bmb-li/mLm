@@ -18,7 +18,6 @@ import { PROVIDER_PRESETS, applyPreset, type ProviderPreset } from '../services/
 import {
   createProviderId,
   fetchProviderModels,
-  maskApiKey,
   normalizeBaseUrl,
   type RemoteProvider,
 } from '../services/llm'
@@ -151,7 +150,7 @@ export default function ProviderManagerModal({ visible, onClose }: ProviderManag
                 {provider.baseUrl}
               </Text>
               <Text style={[styles.cardSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                {t.llm.model}: {provider.defaultModel || provider.models[0] || '-'} · {maskApiKey(provider.apiKey) || '-'}
+                {t.llm.model}: {provider.defaultModel || provider.models[0] || '-'}
               </Text>
             </TouchableOpacity>
             <View style={styles.cardActions}>

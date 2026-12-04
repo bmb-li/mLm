@@ -128,6 +128,22 @@ class VmProcess(private val context: Context, private val paths: VmPaths) {
         return process
     }
 
+    /**
+     * Start an interactive-ish shell: stdin/stdout are pipes owned by the caller
+     * (merged stderr), so the UI can keep one bash session alive. There is no
+     * TTY, so full-screen TUIs are out; everything else behaves normally.
+     */
+    fun startShell(command: String): Process {
+        paths.ensure()
+        proot.prepareRuntime()
+        val builder = ProcessBuilder(proot.build(command))
+        builder.directory(paths.home)
+        builder.redirectErrorStream(true)
+        builder.environment().clear()
+        builder.environment().putAll(proot.environment())
+        return builder.start()
+    }
+
     fun tailLog(logFile: File, lines: Int): String {
         if (!logFile.exists()) return ""
         val all = logFile.readLines()

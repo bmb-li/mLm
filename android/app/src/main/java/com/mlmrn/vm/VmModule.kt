@@ -31,6 +31,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     companion object {
         const val EVENT_PROGRESS = "VmInstallProgress"
         const val EVENT_AGENT_STDOUT = "VmAgentStdout"
+        const val EVENT_SHELL_OUTPUT = "VmShellOutput"
     }
 
     override fun getName(): String = "VmModule"
@@ -253,6 +254,81 @@ class VmModule(private val reactContext: ReactApplicationContext) :
             } catch (error: Throwable) {
                 VmForegroundService.stop(reactContext)
                 promise.reject("VM_AGENT_START_FAILED", error.message ?: "start failed", error)
+            }
+        }.start()
+    }
+
+    // ── interactive shell ────────────────────────────────────────────────
+    @Volatile
+    private var shellProcess: Process? = null
+
+    @ReactMethod
+    fun startShell(promise: Promise) {
+        Thread {
+            try {
+                if (!paths.isInstalled()) {
+                    promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
+                    return@Thread
+                }
+                shellProcess?.let { old ->
+                    try { old.destroy() } catch (_: Throwable) {}
+                }
+                val process = runner.startShell("/bin/bash --noprofile --norc")
+                shellProcess = process
+                Thread {
+                    try {
+                        java.io.BufferedReader(java.io.InputStreamReader(process.inputStream)).use { reader ->
+                            val buffer = CharArray(4096)
+                            var read: Int
+                            while (reader.read(buffer).also { read = it } >= 0) {
+                                reactContext.emitDeviceEvent(
+                                    EVENT_SHELL_OUTPUT,
+                                    Arguments.createMap().apply {
+                                        putString("data", String(buffer, 0, read))
+                                    },
+                                )
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }.apply { isDaemon = true }.start()
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                promise.reject("VM_SHELL_START_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun writeShellInput(data: String, promise: Promise) {
+        Thread {
+            try {
+                val process = shellProcess
+                if (process == null || !process.isAlive) {
+                    promise.reject("VM_SHELL_NOT_RUNNING", "shell is not running")
+                    return@Thread
+                }
+                process.outputStream.write(data.toByteArray())
+                process.outputStream.flush()
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                promise.reject("VM_SHELL_WRITE_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun stopShell(promise: Promise) {
+        Thread {
+            try {
+                shellProcess?.let { process ->
+                    process.destroy()
+                    if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) process.destroyForcibly()
+                }
+                shellProcess = null
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                promise.reject("VM_SHELL_STOP_FAILED", error.message, error)
             }
         }.start()
     }
