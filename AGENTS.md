@@ -98,15 +98,15 @@ adb shell am start -n com.mlmrn/.MainActivity
 
 **已安装/配置（一次性）：**
 - Windows：`usbipd-win 5.3.0`，装在 `C:\Program Files\usbipd-win\usbipd.exe`（不在 PATH，需全路径调用）
-- Redmi K70 Pro 已 `usbipd bind --busid 1-8`（持久化，重启仍 Shared）
+- Redmi K70 Pro 已 `usbipd bind`（持久化，重启仍 Shared）。**BUSID 会变**：换过 USB 口后从 `1-8` 变成 `1-1`，所以每次都先 `usbipd list` 取实际 BUSID，别写死。
 - Linux：`linux-tools-virtual`（提供 `/usr/bin/usbip`）+ 内核模块 `vhci_hcd usbip-core usbip-host`
 
 **每次开机需执行（bind 持久，attach 不持久）：**
 
 ```bash
 USBPID='/mnt/c/Program Files/usbipd-win/usbipd.exe'
-"$USBPID" list                                  # 确认手机 BUSID（如 1-8）状态为 Shared
-"$USBPID" attach --wsl --busid 1-8              # 转发进 WSL2（需 Windows 管理员/UAC 授权）
+"$USBPID" list                                  # 取手机实际 BUSID（如 1-1）并确认 Shared
+"$USBPID" attach --wsl --busid 1-1              # 转发进 WSL2（需 Windows 管理员/UAC 授权）
 sudo modprobe vhci-hcd usbip-core usbip-host   # 加载内核模块（按提示输入 sudo 密码）
 sleep 3
 sudo chmod 666 /dev/bus/usb/001/* /dev/bus/usb/002/*   # 授权设备节点
@@ -120,6 +120,15 @@ adb devices                                     # 应显示 <serial>  device（U
 - 手机端 USB 调试授权弹窗需手动接受一次。
 
 **排查路径**：`usbipd list` 无手机 → 检查 USB 线/开发者选项；有手机但 `Not shared` → 重新 `bind`；`attach` 报错 → Windows 端需管理员运行；设备在但 `no permissions` → `chmod 666` 节点 + 重启 adb。
+
+**大 APK 安装必须校验字节数**：USB/IP 下 `adb push` 偶发**静默截断**（147MB 只写了 68MB），
+`pm install` 会报 `Can't open file` / `setParamsSize` 异常。流程：
+```bash
+adb push app.apk /data/local/tmp/mlm.apk
+adb shell stat -c %s /data/local/tmp/mlm.apk    # 必须等于本地字节数，不等就重推
+adb shell pm install -r -t /data/local/tmp/mlm.apk
+```
+（`adb install` 对 >150MB 的包在 USB/IP 上会直接超时，所以一律走 push + pm install。）
 
 ## Updating llama.rn
 
