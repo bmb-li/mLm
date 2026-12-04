@@ -300,6 +300,7 @@ if (callbacks.onComplete) {
 | rc.10 | 无 | 否（可复用 rc.9 的 skel）|
 | rc.11 | 无（llama.cpp b12292）| 否（可复用 rc.9 的 skel）|
 | rc.12 | 无（llama.cpp b12445；新增 video_url 原生支持）| 否（可复用 rc.9 的 skel）|
+| rc.13 | 无（llama.cpp b12910；上游改为 scripts/patches 自动 rebase）| 否（可复用 rc.9 的 skel）|
 
 **⚠️ 升级 llama.rn 后必须重新编译 skel**：skel 固件与主机后端 IDL 强耦合，每次 llama.cpp sync 都可能改 IDL。若 HTP 卡 80%，先 `git diff <旧tag> <新tag> -- vendor/llama.cpp/ggml/src/ggml-hexagon/htp/htp_iface.idl`，有变更就必须重建 skel。
 
