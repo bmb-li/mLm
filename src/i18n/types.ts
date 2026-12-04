@@ -665,5 +665,8 @@ export type TranslationStrings = {
     terminalDisconnected: string
     terminalRestart: string
     openTerminal: string
+    terminalAgent: string
+    terminalLinux: string
+    terminalStartFailed: string
   }
 }

@@ -1,163 +1,183 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { WebView } from 'react-native-webview'
 
 import AppHeader from '../components/AppHeader'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import {
+  buildShellCommand,
   startVmShell,
+  stopVmProcess,
   stopVmShell,
   subscribeVmShellOutput,
   writeVmShellInput,
 } from '../services/vm/VmBridge'
+import { ensureAgentRunning } from '../services/vm/ensureAgent'
+import { useLlm } from '../contexts/LlmContext'
 
-/** Marker the shell prints after every command so we know it finished. */
-const DONE_PREFIX = '__MLM_DONE__'
-
-const QUICK_COMMANDS = ['ls -la', 'pwd', 'uname -a', 'df -h', 'free -h', 'apt-get update']
+type SessionMode = 'agent' | 'linux'
 
 /**
- * A persistent shell inside the guest.
+ * Real terminal for the guest.
  *
- * There is no PTY (Android exposes none to apps without native tricks), so this
- * is a plain pipe: commands run sequentially and output is streamed back. Full
- * screen TUIs are not supported, everything else works.
+ * xterm.js renders the output inside a WebView (that is what makes vim/htop and
+ * the agent REPL actually usable), while the PTY comes from `script(1)` inside
+ * the VM so the session has a genuine tty.
  */
 export default function TerminalScreen() {
   const { theme } = useTheme()
   const { t } = useI18n()
+  const { activeModelId } = useLlm()
   const colors = theme.colors
+  const { width, height } = useWindowDimensions()
 
-  const [lines, setLines] = useState<string>('')
-  const [command, setCommand] = useState('')
+  const [mode, setMode] = useState<SessionMode>('agent')
   const [ready, setReady] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [exitCode, setExitCode] = useState<number | null>(null)
-  const scrollRef = useRef<ScrollView | null>(null)
-  const bufferRef = useRef('')
+  const [error, setError] = useState<string | null>(null)
+  const webRef = useRef<WebView | null>(null)
+  const colsRef = useRef(80)
+  const rowsRef = useRef(24)
+  const startedRef = useRef(false)
 
-  const append = useCallback((chunk: string) => {
-    bufferRef.current += chunk
-    // Hide our sentinel and record the exit status instead of printing it.
-    let display = bufferRef.current
-    const match = new RegExp(`${DONE_PREFIX}(-?\\d+)`).exec(display)
-    if (match) {
-      setExitCode(Number(match[1]))
-      display = display.replace(match[0], '')
-      bufferRef.current = display
-      setBusy(false)
-    }
-    setLines(display)
-  }, [])
-
-  const boot = useCallback(async () => {
-    setReady(false)
-    bufferRef.current = ''
-    setLines('')
-    setExitCode(null)
-    const ok = await startVmShell()
-    setReady(ok)
-    if (ok) {
-      append(`${t.vm.terminalWelcome}\n`)
-    }
-  }, [append, t])
+  // Character cell is ~7.2x16 px at fontSize 12; the PTY is created with the
+  // same numbers so wrapping matches what xterm shows.
+  const cols = Math.max(40, Math.floor((width - 12) / 7.2))
+  const rows = Math.max(12, Math.floor((height - 260) / 16))
 
   useEffect(() => {
-    const unsubscribe = subscribeVmShellOutput(append)
-    boot().catch(() => setReady(false))
+    colsRef.current = cols
+    rowsRef.current = rows
+  }, [cols, rows])
+
+  const startSession = useCallback(async (nextMode: SessionMode) => {
+    setReady(false)
+    setError(null)
+    await stopVmShell().catch(() => {})
+    // `zeroclaw agent` needs exclusive ownership of the config state, so the
+    // gateway must step aside while the REPL runs (it is restarted on exit).
+    if (nextMode === 'agent') {
+      await stopVmProcess().catch(() => {})
+      await new Promise(resolve => setTimeout(resolve, 400))
+    }
+    const ok = await startVmShell(
+      buildShellCommand({ mode: nextMode, cols: colsRef.current, rows: rowsRef.current }),
+    )
+    setReady(ok)
+    if (!ok) setError(t.vm.terminalStartFailed)
+  }, [t])
+
+  // PTY output -> xterm
+  useEffect(() => {
+    const unsubscribe = subscribeVmShellOutput(chunk => {
+      const payload = JSON.stringify(chunk)
+      webRef.current?.injectJavaScript(`window.mlmWrite && window.mlmWrite(${payload}); true;`)
+    })
     return () => {
       unsubscribe()
       stopVmShell().catch(() => {})
+      // Bring the gateway back so the dashboard keeps working after leaving.
+      ensureAgentRunning(activeModelId || 'default').catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const run = useCallback(async (value: string) => {
-    const cmd = value.trim()
-    if (!cmd || busy) return
-    setBusy(true)
-    setCommand('')
-    append(`$ ${cmd}\n`)
-    const ok = await writeVmShellInput(`${cmd}\nprintf '\\n${DONE_PREFIX}%s\\n' "$?"\n`)
-    if (!ok) {
-      setBusy(false)
-      append('\n[shell is not running]\n')
+  const onMessage = useCallback(async (event: any) => {
+    let message: any
+    try {
+      message = JSON.parse(event.nativeEvent.data)
+    } catch {
+      return
     }
-  }, [append, busy])
+    if (message.type === 'input' && typeof message.data === 'string') {
+      await writeVmShellInput(message.data)
+      return
+    }
+    if (message.type === 'resize' && message.cols && message.rows) {
+      colsRef.current = message.cols
+      rowsRef.current = message.rows
+      // The pty already exists; stty applies the new size to it.
+      await writeVmShellInput(`stty rows ${message.rows} cols ${message.cols}\n`)
+      return
+    }
+    if (message.type === 'ready' && !startedRef.current) {
+      startedRef.current = true
+      await startSession(mode)
+    }
+  }, [activeModelId, mode, startSession])
 
-  const onContentSizeChange = () => {
-    scrollRef.current?.scrollToEnd({ animated: false })
-  }
+  const switchMode = useCallback(async (nextMode: SessionMode) => {
+    if (nextMode === mode) return
+    if (mode === 'agent') {
+      // Leaving the REPL: hand the config back to the gateway.
+      ensureAgentRunning(activeModelId || 'default').catch(() => {})
+    }
+    setMode(nextMode)
+    webRef.current?.injectJavaScript('window.mlmClear && window.mlmClear(); true;')
+    await startSession(nextMode)
+  }, [mode, startSession])
+
+  const restart = useCallback(async () => {
+    webRef.current?.injectJavaScript('window.mlmClear && window.mlmClear(); true;')
+    await startSession(mode)
+  }, [mode, startSession])
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: '#000' }]} edges={['bottom']}>
       <AppHeader title={t.vm.terminal} />
-      <ScrollView
-        ref={scrollRef}
-        style={styles.output}
-        contentContainerStyle={styles.outputContent}
-        onContentSizeChange={onContentSizeChange}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.mono} selectable>
-          {lines || (ready ? '' : t.vm.terminalStarting)}
-        </Text>
-        {busy && ready ? <ActivityIndicator size="small" color="#22c55e" style={styles.spinner} /> : null}
-      </ScrollView>
 
-      <View style={styles.quickRow}>
-        {QUICK_COMMANDS.map(cmd => (
-          <TouchableOpacity
-            key={cmd}
-            style={[styles.quickChip, { borderColor: '#333' }]}
-            onPress={() => run(cmd)}
-            disabled={busy || !ready}
-          >
-            <Text style={styles.quickText}>{cmd}</Text>
-          </TouchableOpacity>
-        ))}
+      <View style={[styles.modeRow, { borderBottomColor: '#222' }]}>
+        {(['agent', 'linux'] as SessionMode[]).map(value => {
+          const active = mode === value
+          return (
+            <TouchableOpacity
+              key={value}
+              style={[
+                styles.modeChip,
+                { borderColor: active ? colors.primary : '#444', backgroundColor: active ? colors.primary : 'transparent' },
+              ]}
+              onPress={() => switchMode(value)}
+            >
+              <Text style={[styles.modeText, { color: active ? '#fff' : '#9aa0a6' }]}>
+                {value === 'agent' ? t.vm.terminalAgent : t.vm.terminalLinux}
+              </Text>
+            </TouchableOpacity>
+          )
+        })}
+        <View style={styles.modeSpacer} />
+        <TouchableOpacity onPress={restart} style={styles.modeChip}>
+          <Text style={[styles.modeText, { color: colors.primary }]}>{t.vm.terminalRestart}</Text>
+        </TouchableOpacity>
       </View>
 
-      <View style={[styles.inputRow, { borderTopColor: '#222' }]}>
-        <Text style={styles.prompt}>$</Text>
-        <TextInput
-          style={styles.input}
-          value={command}
-          onChangeText={setCommand}
-          placeholder={t.vm.terminalPlaceholder}
-          placeholderTextColor="#666"
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="send"
-          onSubmitEditing={() => run(command)}
-          editable={ready}
+      <View style={styles.termWrap}>
+        <WebView
+          ref={webRef}
+          source={{ uri: `file:///android_asset/terminal/index.html?cols=${cols}&rows=${rows}` }}
+          originWhitelist={['*']}
+          allowFileAccess
+          allowFileAccessFromFileURLs
+          allowUniversalAccessFromFileURLs
+          javaScriptEnabled
+          domStorageEnabled
+          onMessage={onMessage}
+          style={styles.web}
+          containerStyle={styles.web}
         />
-        <TouchableOpacity
-          style={[styles.sendBtn, { backgroundColor: ready && !busy ? '#22c55e' : '#333' }]}
-          onPress={() => run(command)}
-          disabled={!ready || busy}
-        >
-          <Text style={styles.sendText}>{busy ? '…' : '↵'}</Text>
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.statusRow}>
-        <Text style={styles.statusText}>
-          {ready ? t.vm.terminalConnected : t.vm.terminalDisconnected}
-          {exitCode !== null ? ` · exit ${exitCode}` : ''}
-        </Text>
-        <TouchableOpacity onPress={() => { stopVmShell().finally(boot) }}>
-          <Text style={[styles.statusText, { color: colors.primary }]}>{t.vm.terminalRestart}</Text>
-        </TouchableOpacity>
+        {!ready && (
+          <View style={styles.overlay} pointerEvents="none">
+            <ActivityIndicator color="#22c55e" />
+            <Text style={styles.overlayText}>{error || t.vm.terminalStarting}</Text>
+          </View>
+        )}
       </View>
     </SafeAreaView>
   )
@@ -165,36 +185,29 @@ export default function TerminalScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  output: { flex: 1, paddingHorizontal: 12 },
-  outputContent: { paddingVertical: 8 },
-  mono: { color: '#d0d0d0', fontSize: 12, lineHeight: 17, fontFamily: 'monospace' },
-  spinner: { marginTop: 6, alignSelf: 'flex-start' },
-  quickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingBottom: 6,
-  },
-  quickChip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4 },
-  quickText: { color: '#9aa0a6', fontSize: 11, fontFamily: 'monospace' },
-  inputRow: {
+  modeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderTopWidth: 1,
+    gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    gap: 6,
+    borderBottomWidth: 1,
   },
-  prompt: { color: '#22c55e', fontFamily: 'monospace', fontSize: 14 },
-  input: { flex: 1, color: '#e8eaed', fontSize: 13, fontFamily: 'monospace', paddingVertical: 4 },
-  sendBtn: { width: 34, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  sendText: { color: '#000', fontSize: 15, fontWeight: '700' },
-  statusRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  modeChip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 },
+  modeText: { fontSize: 12, fontWeight: '600' },
+  modeSpacer: { flex: 1 },
+  termWrap: { flex: 1, backgroundColor: '#000' },
+  web: { flex: 1, backgroundColor: '#000' },
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: '#000',
   },
-  statusText: { color: '#777', fontSize: 11, fontFamily: 'monospace' },
+  overlayText: { color: '#888', fontSize: 12 },
 })

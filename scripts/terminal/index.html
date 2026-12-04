@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <link rel="stylesheet" href="./xterm.css" />
+    <style>
+      html, body { margin: 0; padding: 0; background: #000; height: 100%; overflow: hidden; }
+      #term { position: absolute; inset: 0; padding: 4px; }
+      .xterm .xterm-viewport { background-color: #000 !important; }
+    </style>
+  </head>
+  <body>
+    <div id="term"></div>
+    <script src="./xterm.js"></script>
+    <script>
+      (function () {
+        // Size comes from the RN side: the native PTY is created with the same
+        // rows/cols via `stty`, so they must agree.
+        var params = new URLSearchParams(location.search);
+        var cols = parseInt(params.get('cols') || '80', 10);
+        var rows = parseInt(params.get('rows') || '24', 10);
+
+        var term = new Terminal({
+          cols: cols,
+          rows: rows,
+          cursorBlink: true,
+          fontFamily: 'monospace',
+          fontSize: 12,
+          lineHeight: 1.15,
+          scrollback: 5000,
+          convertEol: false,
+          theme: {
+            background: '#000000',
+            foreground: '#d8d8d8',
+            cursor: '#22c55e',
+            selectionBackground: '#333333'
+          }
+        });
+
+        term.open(document.getElementById('term'));
+        term.focus();
+
+        function post(payload) {
+          if (window.ReactNativeWebView) {
+            window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+          }
+        }
+
+        // keystrokes / paste from the terminal -> RN -> PTY
+        term.onData(function (data) { post({ type: 'input', data: data }); });
+        term.onResize(function (size) { post({ type: 'resize', cols: size.cols, rows: size.rows }); });
+
+        // called from RN with raw PTY output
+        window.mlmWrite = function (text) {
+          term.write(text);
+        };
+        window.mlmClear = function () { term.clear(); };
+        window.mlmReady = function () { post({ type: 'ready', cols: cols, rows: rows }); };
+        window.mlmReady();
+      })();
+    </script>
+  </body>
+</html>

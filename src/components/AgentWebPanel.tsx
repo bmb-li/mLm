@@ -17,7 +17,7 @@ import { ensureAgentRunning } from '../services/vm/ensureAgent'
 export default function AgentWebPanel() {
   const { theme } = useTheme()
   const { t } = useI18n()
-  const { activeModelId } = useLlm()
+  const { activeModelId, activeProvider } = useLlm()
   const colors = theme.colors
 
   const [phase, setPhase] = useState<'starting' | 'ready' | 'error'>('starting')
@@ -60,8 +60,21 @@ export default function AgentWebPanel() {
 
   const retry = useCallback(() => setAttempt(value => value + 1), [])
 
+  // The agent always calls mLm's own server (`custom.mlm`), which forwards to
+  // whatever provider is selected. Surface that here so the model in use is
+  // visible without opening the dashboard.
+  const providerLine = activeProvider
+    ? `${activeProvider.name} · ${activeProvider.defaultModel || activeProvider.models[0] || 'default'}`
+    : ''
+
   if (phase === 'ready') {
     return (
+      <>
+      <View style={[styles.infoBar, { borderBottomColor: colors.border }]}>
+        <Text style={[styles.infoText, { color: colors.textSecondary }]} numberOfLines={1}>
+          {providerLine}
+        </Text>
+      </View>
       <WebView
         key={attempt}
         source={{ uri: AGENT_WEB_URL }}
@@ -87,6 +100,7 @@ export default function AgentWebPanel() {
         javaScriptEnabled
         domStorageEnabled
       />
+      </>
     )
   }
 
@@ -115,6 +129,12 @@ export default function AgentWebPanel() {
 
 const styles = StyleSheet.create({
   web: { flex: 1 },
+  infoBar: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+  },
+  infoText: { fontSize: 11, fontFamily: 'monospace' },
   center: {
     flex: 1,
     alignItems: 'center',

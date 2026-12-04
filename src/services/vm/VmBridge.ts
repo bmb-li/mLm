@@ -29,7 +29,7 @@ interface NativeVmModule {
   writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
   readGuestFile(relativePath: string): Promise<string | null>
   installWebAssets(): Promise<boolean>
-  startShell(): Promise<boolean>
+  startShell(command: string): Promise<boolean>
   writeShellInput(data: string): Promise<boolean>
   stopShell(): Promise<boolean>
 }
@@ -165,14 +165,30 @@ export async function readVmFile(relativePath: string): Promise<string | null> {
 }
 
 // ── interactive shell ──────────────────────────────────────────────────────
-export async function startVmShell(): Promise<boolean> {
+export async function startVmShell(command: string): Promise<boolean> {
   const module = getModule()
   if (!module) return false
   try {
-    return await module.startShell()
+    return await module.startShell(command)
   } catch {
     return false
   }
+}
+
+/** Build the guest command for a PTY-backed session. */
+export function buildShellCommand(opts: {
+  mode: 'agent' | 'linux'
+  rows: number
+  cols: number
+}): string {
+  // The REPL refuses to start while any process (even a dead one) owns the
+  // config lock, so clear it right before exec.
+  const inner = opts.mode === 'agent'
+    ? 'rm -f /root/.zeroclaw/data/.lifecycle/*.lock 2>/dev/null; exec /usr/local/bin/zeroclaw agent --agent main'
+    : 'exec /bin/bash --noprofile --norc -i'
+  // `script(1)` allocates a PTY, so the child sees a real tty (vim/less/agent
+  // REPL work). stty runs inside the pty to give it a usable window size.
+  return `/usr/bin/script -qfc 'stty rows ${opts.rows} cols ${opts.cols} 2>/dev/null; ${inner}' /dev/null`
 }
 
 export async function writeVmShellInput(data: string): Promise<boolean> {

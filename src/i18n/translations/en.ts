@@ -663,6 +663,9 @@ const en: TranslationStrings = {
     terminalDisconnected: '○ disconnected',
     terminalRestart: 'Restart shell',
     openTerminal: 'Open terminal',
+    terminalAgent: 'Agent',
+    terminalLinux: 'Linux',
+    terminalStartFailed: 'Could not start the terminal',
   },
 }
 

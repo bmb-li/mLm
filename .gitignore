@@ -32,3 +32,6 @@ android/app/src/main/assets/vm/rootfs.tgz
 android/app/src/main/assets/vm/web.tgz
 android/app/src/main/assets/vm/*.part
 android/app/src/main/assets/vm/zeroclaw
+
+# Web terminal (xterm.js) staged by scripts/fetch-terminal-assets.sh
+android/app/src/main/assets/terminal/

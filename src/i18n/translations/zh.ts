@@ -652,6 +652,9 @@ const zh: TranslationStrings = {
     terminalDisconnected: '○ 未连接',
     terminalRestart: '重启 shell',
     openTerminal: '启动终端',
+    terminalAgent: '智能体',
+    terminalLinux: 'Linux',
+    terminalStartFailed: '终端启动失败',
   },
 }
 

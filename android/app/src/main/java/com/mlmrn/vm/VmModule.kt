@@ -263,7 +263,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     private var shellProcess: Process? = null
 
     @ReactMethod
-    fun startShell(promise: Promise) {
+    fun startShell(command: String, promise: Promise) {
         Thread {
             try {
                 if (!paths.isInstalled()) {
@@ -273,7 +273,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 shellProcess?.let { old ->
                     try { old.destroy() } catch (_: Throwable) {}
                 }
-                val process = runner.startShell("/bin/bash --noprofile --norc")
+                val process = runner.startShell(command)
                 shellProcess = process
                 Thread {
                     try {
