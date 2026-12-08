@@ -54,6 +54,21 @@ npx react-native bundle --platform android --dev false --entry-file index.js \
 cd android && ./gradlew assembleRelease --max-workers=1
 ```
 
+### Fast iteration builds (skip VM assets)
+
+`assets/vm/` (rootfs + agent + dashboard, ~78 MB) only matters on a fresh device.
+Add `-PmlmSkipVmAssets` to cut the APK from ~149 MB to ~85 MB; the rootfs already
+extracted on the device is untouched.
+
+```bash
+cd android && ./gradlew assembleDebug --max-workers=1 \
+  -PreactNativeArchitectures=arm64-v8a -PmlmSkipVmAssets
+```
+
+Note: if `assembleDebug` reports success but the APK is stale, delete
+`app/build/outputs/apk/debug/mLm_v8a.apk` and rebuild (AGP keeps an old package
+when only the source set changed).
+
 ### llvm-strip Fix
 
 The NDK `llvm-strip` at `$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip` may be a broken text file. Fix:

@@ -165,6 +165,15 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
+    // The VM assets (rootfs + agent + dashboard, ~78 MB) only matter on a fresh
+    // device. Build with -PmlmSkipVmAssets for quick iterations: the APK halves
+    // and the already-extracted rootfs on the device is untouched.
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets'] + (project.hasProperty('mlmSkipVmAssets') ? [] : ['src/vmAssets'])
+        }
+    }
+
     packagingOptions {
         // The embedded VM ships proot as lib*.so so Android extracts it into
         // the native library dir, the only place an app may execute from.

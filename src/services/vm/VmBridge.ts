@@ -188,7 +188,9 @@ export function buildShellCommand(opts: {
     : 'exec /bin/bash --noprofile --norc -i'
   // `script(1)` allocates a PTY, so the child sees a real tty (vim/less/agent
   // REPL work). stty runs inside the pty to give it a usable window size.
-  return `/usr/bin/script -qfc 'stty rows ${opts.rows} cols ${opts.cols} 2>/dev/null; ${inner}' /dev/null`
+  // `iutf8` is essential: without it the tty erases one *byte* per Backspace, so
+  // a 3-byte CJK character can never be deleted cleanly.
+  return `/usr/bin/script -qfc 'stty rows ${opts.rows} cols ${opts.cols} iutf8 2>/dev/null; ${inner}' /dev/null`
 }
 
 export async function writeVmShellInput(data: string): Promise<boolean> {
