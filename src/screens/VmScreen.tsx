@@ -153,7 +153,7 @@ export default function VmScreen({ navigation }: { navigation: any }) {
   if (!isVmSupported()) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['bottom']}>
-        <AppHeader title={t.vm.title} />
+        <AppHeader title={t.vm.title} showBackButton onBackPress={() => navigation.goBack()} />
         <Text style={[styles.hint, { color: colors.textSecondary }]}>{t.vm.unavailable}</Text>
       </SafeAreaView>
     )

@@ -33,7 +33,7 @@ type SessionMode = 'agent' | 'linux'
  * the agent REPL actually usable), while the PTY comes from `script(1)` inside
  * the VM so the session has a genuine tty.
  */
-export default function TerminalScreen() {
+export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
   const { t } = useI18n()
   const { activeModelId } = useLlm()
@@ -132,7 +132,7 @@ export default function TerminalScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: '#000' }]} edges={['bottom']}>
-      <AppHeader title={t.vm.terminal} />
+      <AppHeader title={t.vm.terminal} showBackButton onBackPress={() => navigation.goBack()} />
 
       <View style={[styles.modeRow, { borderBottomColor: '#222' }]}>
         {(['agent', 'linux'] as SessionMode[]).map(value => {

@@ -48,14 +48,27 @@
         }
 
         // keystrokes / paste from the terminal -> RN -> PTY
-        term.onData(function (data) { post({ type: 'input', data: data }); });
+        term.onData(function (data) {
+          post({ type: 'input', data: data });
+          // Android IMEs leave the composed text sitting in xterm's hidden
+          // textarea. Without this the next Backspace deletes that stale text
+          // instead of sending DEL to the PTY, which is why CJK input could not
+          // be erased completely.
+          if (term.textarea && term.textarea.value) term.textarea.value = '';
+        });
         term.onResize(function (size) { post({ type: 'resize', cols: size.cols, rows: size.rows }); });
 
         // called from RN with raw PTY output
         window.mlmWrite = function (text) {
           term.write(text);
         };
-        window.mlmClear = function () { term.clear(); };
+        // Full reset: clear() keeps the scrollback and the pending textarea
+        // value, which made text typed in one session leak into the next one.
+        window.mlmClear = function () {
+          if (term.textarea) term.textarea.value = '';
+          term.reset();
+          term.focus();
+        };
         window.mlmReady = function () { post({ type: 'ready', cols: cols, rows: rows }); };
         window.mlmReady();
       })();

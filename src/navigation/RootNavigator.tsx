@@ -116,12 +116,12 @@ export default function RootNavigator() {
       <Stack.Screen
         name="Vm"
         component={VmScreen}
-        options={{ title: 'Virtual Machine' }}
+        options={{ headerShown: false }}
       />
       <Stack.Screen
         name="Terminal"
         component={TerminalScreen}
-        options={{ title: 'Terminal' }}
+        options={{ headerShown: false }}
       />
       <Stack.Screen
         name="AppGallery"

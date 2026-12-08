@@ -656,7 +656,7 @@ const en: TranslationStrings = {
     installHint: 'First run unpacks the bundled Ubuntu rootfs. No network needed.',
     unavailable: 'The VM is not supported on this platform',
     terminal: 'Terminal',
-    terminalWelcome: 'Connected to Linux inside the VM (no PTY: full-screen TUIs are unavailable)',
+    terminalWelcome: 'Interactive programs (vim/htop) and the agent chat; switch between Agent and Linux sessions',
     terminalStarting: 'Starting shell...',
     terminalPlaceholder: 'Type a command and press enter',
     terminalConnected: '● connected',

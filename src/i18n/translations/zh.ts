@@ -645,7 +645,7 @@ const zh: TranslationStrings = {
     installHint: '首次使用需要解压内置的 Ubuntu 根文件系统，不需要联网',
     unavailable: '当前平台不支持虚拟机',
     terminal: '终端',
-    terminalWelcome: '已连接到虚拟机内的 Linux（无 PTY，交互式全屏程序不可用）',
+    terminalWelcome: '支持交互式程序（vim/htop）与智能体对话，可切换 智能体 / Linux 会话',
     terminalStarting: '正在启动 shell…',
     terminalPlaceholder: '输入命令，回车执行',
     terminalConnected: '● 已连接',
