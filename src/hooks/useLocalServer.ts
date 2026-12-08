@@ -16,7 +16,7 @@ import {
   providerCapabilities,
   resolveModel,
 } from '../services/llm'
-import { getActiveProvider, getActiveSelection } from '../services/llm/activeSelection'
+import { getActiveProvider, getActiveSelection, shouldUseRemote } from '../services/llm/activeSelection'
 import {
   bindHostFor,
   generateApiKey,
@@ -146,7 +146,7 @@ export function useLocalServer() {
     // whichever backend the user picked. In remote/agent mode the local model is
     // irrelevant and a remote provider answers instead.
     const activeSelection = getActiveSelection()
-    if (activeSelection.mode !== 'local') {
+    if (shouldUseRemote()) {
       const provider = getActiveProvider()
       if (provider) {
         const client = createRemoteClient({
@@ -315,6 +315,23 @@ export function useLocalServer() {
   }, [])
 
   const listModels = useCallback(async () => {
+    // When the server proxies a remote provider, expose that provider's models
+    // so the agent (and any client) can see what is actually in use.
+    if (shouldUseRemote()) {
+      const provider = getActiveProvider()
+      if (provider) {
+        const selection = getActiveSelection().selection
+        const activeId = selection.model || provider.defaultModel || provider.models[0]
+        const ids = provider.models.length > 0 ? provider.models : activeId ? [activeId] : []
+        return ids.map(id => ({
+          id,
+          owned_by: provider.name,
+          name: id,
+          size: 0,
+          modified: new Date().toISOString(),
+        }))
+      }
+    }
     try {
       const customModels = await loadCustomModels()
       const models = customModels

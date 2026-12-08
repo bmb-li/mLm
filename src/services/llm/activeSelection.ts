@@ -36,3 +36,14 @@ export function getActiveProvider(): RemoteProvider | undefined {
   const { providers, selection } = snapshot
   return providers.find(p => p.id === selection.providerId) || providers[0]
 }
+
+/**
+ * True when the next completion should be served by a remote provider.
+ * Agent mode follows `agentBackend`, everything else follows the mode itself.
+ */
+export function shouldUseRemote(): boolean {
+  const { mode, selection } = snapshot
+  if (mode === 'remote') return true
+  if (mode === 'agent') return selection.agentBackend === 'remote'
+  return false
+}

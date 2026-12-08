@@ -35,6 +35,12 @@ export interface LlmSelection {
   mode: SelectionMode
   providerId?: string
   model?: string
+  /**
+   * Which backend the agent (VM runtime) should use. Kept separate from `mode`
+   * because in agent mode the chat UI is the dashboard, yet the model may come
+   * from either the local llama.rn model or a remote provider.
+   */
+  agentBackend?: 'local' | 'remote'
 }
 
 export const DEFAULT_SELECTION: LlmSelection = { mode: 'local' }
@@ -121,6 +127,10 @@ export function loadSelection(): Promise<LlmSelection> {
         mode,
         providerId: typeof parsed.providerId === 'string' ? parsed.providerId : undefined,
         model: typeof parsed.model === 'string' ? parsed.model : undefined,
+        agentBackend:
+          parsed.agentBackend === 'local' || parsed.agentBackend === 'remote'
+            ? parsed.agentBackend
+            : undefined,
       }
     } catch {
       return { ...DEFAULT_SELECTION }

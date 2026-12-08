@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import { useLlm } from '../contexts/LlmContext'
+import { useModelContext } from '../contexts/ModelContext'
 import { AGENT_WEB_URL, waitForAgentWeb } from '../services/agent/agentWeb'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
 
@@ -17,7 +18,8 @@ import { ensureAgentRunning } from '../services/vm/ensureAgent'
 export default function AgentWebPanel() {
   const { theme } = useTheme()
   const { t } = useI18n()
-  const { activeModelId, activeProvider } = useLlm()
+  const { activeModelId, activeProvider, agentBackend, agentModel, setAgentBackend } = useLlm()
+  const { activeModelName } = useModelContext()
   const colors = theme.colors
 
   const [phase, setPhase] = useState<'starting' | 'ready' | 'error'>('starting')
@@ -60,19 +62,35 @@ export default function AgentWebPanel() {
 
   const retry = useCallback(() => setAttempt(value => value + 1), [])
 
-  // The agent always calls mLm's own server (`custom.mlm`), which forwards to
-  // whatever provider is selected. Surface that here so the model in use is
-  // visible without opening the dashboard.
-  const providerLine = activeProvider
-    ? `${activeProvider.name} · ${activeProvider.defaultModel || activeProvider.models[0] || 'default'}`
-    : ''
+  // The agent calls mLm's own server, which forwards to the backend chosen
+  // here. Showing it makes "which model is the agent using" obvious.
+  const backendLabel = agentBackend === 'local'
+    ? (activeModelName || t.chat.noModelSelected)
+    : (activeProvider ? `${activeProvider.name} · ${agentModel}` : t.llm.remoteUnavailable)
 
   if (phase === 'ready') {
     return (
       <>
       <View style={[styles.infoBar, { borderBottomColor: colors.border }]}>
+        {(['local', 'remote'] as const).map(value => {
+          const active = agentBackend === value
+          return (
+            <TouchableOpacity
+              key={value}
+              style={[
+                styles.backendChip,
+                { borderColor: active ? colors.primary : colors.border, backgroundColor: active ? colors.primary : 'transparent' },
+              ]}
+              onPress={() => setAgentBackend(value).catch(() => {})}
+            >
+              <Text style={[styles.backendText, { color: active ? '#fff' : colors.textSecondary }]}>
+                {value === 'local' ? t.llm.modeLocal : t.llm.modeRemote}
+              </Text>
+            </TouchableOpacity>
+          )
+        })}
         <Text style={[styles.infoText, { color: colors.textSecondary }]} numberOfLines={1}>
-          {providerLine}
+          {backendLabel}
         </Text>
       </View>
       <WebView
@@ -130,10 +148,15 @@ export default function AgentWebPanel() {
 const styles = StyleSheet.create({
   web: { flex: 1 },
   infoBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderBottomWidth: 1,
   },
+  backendChip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  backendText: { fontSize: 11, fontWeight: '600' },
   infoText: { fontSize: 11, fontFamily: 'monospace' },
   center: {
     flex: 1,

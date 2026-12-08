@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -15,6 +17,7 @@ import AppHeader from '../components/AppHeader'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
 import { useLlm } from '../contexts/LlmContext'
+import { useServer } from '../contexts/ServerContext'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import {
   buildShellCommand,
@@ -41,7 +44,8 @@ type SessionMode = 'agent' | 'linux'
 export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
   const { t } = useI18n()
-  const { activeModelId } = useLlm()
+  const { agentModel } = useLlm()
+  const server = useServer()
   const colors = theme.colors
   const { width, height } = useWindowDimensions()
 
@@ -72,6 +76,10 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     setError(null)
     await stopVmShell().catch(() => {})
     if (nextMode === 'agent') {
+      // The REPL calls mLm's own OpenAI-compatible server, so it must be up.
+      if (!server.state.isRunning) {
+        await server.startServer().catch(() => {})
+      }
       // `zeroclaw agent` needs exclusive ownership of the config state.
       await stopVmProcess().catch(() => {})
       await new Promise(resolve => setTimeout(resolve, 400))
@@ -83,7 +91,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     if (!ok) setError(t.vm.terminalStartFailed)
     // Direct keystrokes only for the Linux session.
     inject(`window.mlmSetStdin && window.mlmSetStdin(${nextMode === 'linux'})`)
-  }, [inject, t])
+  }, [inject, server, t])
 
   useEffect(() => {
     const unsubscribe = subscribeVmShellOutput(chunk => {
@@ -92,7 +100,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     return () => {
       unsubscribe()
       stopVmShell().catch(() => {})
-      ensureAgentRunning(activeModelId || 'default').catch(() => {})
+      ensureAgentRunning(agentModel).catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -127,14 +135,14 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     setMode(nextMode)
     setLine('')
     if (mode === 'agent') {
-      ensureAgentRunning(activeModelId || 'default').catch(() => {})
+      ensureAgentRunning(agentModel).catch(() => {})
     }
     // Remounting the WebView gives a fresh xterm (clean buffer + focus) instead
     // of trying to reset a live one, which used to leave an unfocused terminal
     // that swallowed every keystroke.
     startedRef.current = false
     setEpoch(value => value + 1)
-  }, [activeModelId, mode])
+  }, [agentModel, mode])
 
   const restart = useCallback(async () => {
     startedRef.current = false
@@ -154,6 +162,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     <SafeAreaView style={[styles.container, { backgroundColor: '#000' }]} edges={['bottom']}>
       <AppHeader title={t.vm.terminal} showBackButton onBackPress={() => navigation.goBack()} />
 
+      <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
       <View style={[styles.modeRow, { borderBottomColor: '#222' }]}>
         {(['agent', 'linux'] as SessionMode[]).map(value => {
           const active = mode === value
@@ -227,12 +236,14 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
           </TouchableOpacity>
         </View>
       )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  flex: { flex: 1 },
   modeRow: {
     flexDirection: 'row',
     alignItems: 'center',

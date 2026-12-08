@@ -47,6 +47,11 @@ export interface LlmState {
   activeModelId: string | null
   /** Human readable label for the model bar. */
   activeLabel: string
+  /** Backend the VM agent should use. */
+  agentBackend: 'local' | 'remote'
+  /** Model id the agent will request from mLm's server. */
+  agentModel: string
+  setAgentBackend: (backend: 'local' | 'remote') => Promise<void>
   setMode: (mode: SelectionMode) => Promise<void>
   selectProvider: (providerId: string, model?: string) => Promise<void>
   selectModel: (model: string) => Promise<void>
@@ -97,32 +102,6 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     setActiveSelection({ mode: selection.mode, providers, selection })
   }, [selection, providers])
 
-  // Switching to agent mode is the user's "boot the VM" gesture: make sure the
-  // agent runtime is actually running and pointed at this app's server.
-  useEffect(() => {
-    if (selection.mode !== 'agent') return
-    let cancelled = false
-    void (async () => {
-      // The agent is a separate process, so it can only reach the model through
-      // the local API. Plain local chat never needs this. Start it on demand
-      // instead of asking the user to flip a switch on another tab.
-      if (!server.state.isRunning) {
-        try {
-          await server.startServer()
-        } catch (error: any) {
-          console.warn('[llm] could not start the local API server:', error?.message || error)
-        }
-      }
-      const result = await ensureAgentRunning(activeModelName || 'default')
-      if (!cancelled && result.reason === 'failed') {
-        console.warn('[llm] agent auto-start failed:', result.error)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [selection.mode, activeModelName, server.state.isRunning])
-
   // The provider manager shows which provider is selected even while another
   // mode is active, so resolve it regardless of the current mode.
   const activeProvider = useMemo(() => {
@@ -166,6 +145,46 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
       vision: !!multimodalSupport?.vision,
     })
   }, [selection, activeProvider, context, activeModelName, multimodalSupport, agentSettings])
+
+  const agentBackend: 'local' | 'remote' = selection.agentBackend || 'remote'
+
+  /** Model id the agent should use, following the agent backend setting. */
+  const agentModel = useMemo(() => {
+    if (agentBackend === 'remote') {
+      return activeProvider ? resolveModel(activeProvider, selection) : 'default'
+    }
+    return activeModelName || 'default'
+  }, [agentBackend, activeProvider, selection, activeModelName])
+
+  const setAgentBackend = useCallback(async (backend: 'local' | 'remote') => {
+    await applySelection({ ...selectionRef.current, agentBackend: backend })
+  }, [applySelection])
+
+  // Switching to agent mode is the user's "boot the VM" gesture: make sure the
+  // agent runtime is actually running and pointed at this app's server.
+  useEffect(() => {
+    if (selection.mode !== 'agent') return
+    let cancelled = false
+    void (async () => {
+      // The agent is a separate process, so it can only reach the model through
+      // the local API. Plain local chat never needs this. Start it on demand
+      // instead of asking the user to flip a switch on another tab.
+      if (!server.state.isRunning) {
+        try {
+          await server.startServer()
+        } catch (error: any) {
+          console.warn('[llm] could not start the local API server:', error?.message || error)
+        }
+      }
+      const result = await ensureAgentRunning(agentModel)
+      if (!cancelled && result.reason === 'failed') {
+        console.warn('[llm] agent auto-start failed:', result.error)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [selection.mode, agentModel, server.state.isRunning])
 
   const setMode = useCallback(async (mode: SelectionMode) => {
     const current = selectionRef.current
@@ -244,6 +263,7 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     <LlmContext.Provider value={{
       ready, mode: selection.mode, selection, client, providers, activeProvider,
       activeModelId, activeLabel,
+      agentBackend, agentModel, setAgentBackend,
       setMode, selectProvider, selectModel, saveProvider, deleteProvider, reload,
     }}>
       {children}
