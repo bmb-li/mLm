@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -13,6 +14,8 @@ import { WebView } from 'react-native-webview'
 import AppHeader from '../components/AppHeader'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
+import { useLlm } from '../contexts/LlmContext'
+import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import {
   buildShellCommand,
   startVmShell,
@@ -21,17 +24,19 @@ import {
   subscribeVmShellOutput,
   writeVmShellInput,
 } from '../services/vm/VmBridge'
-import { ensureAgentRunning } from '../services/vm/ensureAgent'
-import { useLlm } from '../contexts/LlmContext'
 
 type SessionMode = 'agent' | 'linux'
 
 /**
- * Real terminal for the guest.
+ * Terminal for the guest.
  *
- * xterm.js renders the output inside a WebView (that is what makes vim/htop and
- * the agent REPL actually usable), while the PTY comes from `script(1)` inside
- * the VM so the session has a genuine tty.
+ * xterm.js (in a WebView) renders the output; the pty comes from `script(1)`
+ * inside the VM. Input differs per session because the two programs do:
+ *
+ *  - Linux: keystrokes go straight to the pty (readline, vim, htop…).
+ *  - Agent: the REPL reads whole lines in canonical mode, and the kernel's
+ *    canonical erase cannot delete double-width CJK glyphs, so typing is done
+ *    in a native TextInput and submitted line by line.
  */
 export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
@@ -41,30 +46,33 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { width, height } = useWindowDimensions()
 
   const [mode, setMode] = useState<SessionMode>('agent')
+  const [epoch, setEpoch] = useState(0)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [line, setLine] = useState('')
   const webRef = useRef<WebView | null>(null)
   const colsRef = useRef(80)
   const rowsRef = useRef(24)
   const startedRef = useRef(false)
 
-  // Character cell is ~7.2x16 px at fontSize 12; the PTY is created with the
-  // same numbers so wrapping matches what xterm shows.
   const cols = Math.max(40, Math.floor((width - 12) / 7.2))
-  const rows = Math.max(12, Math.floor((height - 260) / 16))
+  const rows = Math.max(12, Math.floor((height - (mode === 'agent' ? 320 : 260)) / 16))
 
   useEffect(() => {
     colsRef.current = cols
     rowsRef.current = rows
   }, [cols, rows])
 
+  const inject = useCallback((js: string) => {
+    webRef.current?.injectJavaScript(`${js}; true;`)
+  }, [])
+
   const startSession = useCallback(async (nextMode: SessionMode) => {
     setReady(false)
     setError(null)
     await stopVmShell().catch(() => {})
-    // `zeroclaw agent` needs exclusive ownership of the config state, so the
-    // gateway must step aside while the REPL runs (it is restarted on exit).
     if (nextMode === 'agent') {
+      // `zeroclaw agent` needs exclusive ownership of the config state.
       await stopVmProcess().catch(() => {})
       await new Promise(resolve => setTimeout(resolve, 400))
     }
@@ -73,18 +81,17 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     )
     setReady(ok)
     if (!ok) setError(t.vm.terminalStartFailed)
-  }, [t])
+    // Direct keystrokes only for the Linux session.
+    inject(`window.mlmSetStdin && window.mlmSetStdin(${nextMode === 'linux'})`)
+  }, [inject, t])
 
-  // PTY output -> xterm
   useEffect(() => {
     const unsubscribe = subscribeVmShellOutput(chunk => {
-      const payload = JSON.stringify(chunk)
-      webRef.current?.injectJavaScript(`window.mlmWrite && window.mlmWrite(${payload}); true;`)
+      inject(`window.mlmWrite && window.mlmWrite(${JSON.stringify(chunk)})`)
     })
     return () => {
       unsubscribe()
       stopVmShell().catch(() => {})
-      // Bring the gateway back so the dashboard keeps working after leaving.
       ensureAgentRunning(activeModelId || 'default').catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,31 +111,44 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     if (message.type === 'resize' && message.cols && message.rows) {
       colsRef.current = message.cols
       rowsRef.current = message.rows
-      // The pty already exists; stty applies the new size to it.
-      await writeVmShellInput(`stty rows ${message.rows} cols ${message.cols}\n`)
+      if (mode === 'linux') {
+        await writeVmShellInput(`stty rows ${message.rows} cols ${message.cols}\n`)
+      }
       return
     }
     if (message.type === 'ready' && !startedRef.current) {
       startedRef.current = true
       await startSession(mode)
     }
-  }, [activeModelId, mode, startSession])
+  }, [mode, startSession])
 
   const switchMode = useCallback(async (nextMode: SessionMode) => {
     if (nextMode === mode) return
+    setMode(nextMode)
+    setLine('')
     if (mode === 'agent') {
-      // Leaving the REPL: hand the config back to the gateway.
       ensureAgentRunning(activeModelId || 'default').catch(() => {})
     }
-    setMode(nextMode)
-    webRef.current?.injectJavaScript('window.mlmClear && window.mlmClear(); true;')
-    await startSession(nextMode)
-  }, [mode, startSession])
+    // Remounting the WebView gives a fresh xterm (clean buffer + focus) instead
+    // of trying to reset a live one, which used to leave an unfocused terminal
+    // that swallowed every keystroke.
+    startedRef.current = false
+    setEpoch(value => value + 1)
+  }, [activeModelId, mode])
 
   const restart = useCallback(async () => {
-    webRef.current?.injectJavaScript('window.mlmClear && window.mlmClear(); true;')
-    await startSession(mode)
-  }, [mode, startSession])
+    startedRef.current = false
+    setEpoch(value => value + 1)
+  }, [])
+
+  const submitLine = useCallback(async () => {
+    const text = line
+    setLine('')
+    if (!ready) return
+    await writeVmShellInput(`${text}\n`)
+  }, [line, ready])
+
+  const showLineInput = mode === 'agent'
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: '#000' }]} edges={['bottom']}>
@@ -160,6 +180,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
 
       <View style={styles.termWrap}>
         <WebView
+          key={`${mode}-${epoch}`}
           ref={webRef}
           source={{ uri: `file:///android_asset/terminal/index.html?cols=${cols}&rows=${rows}` }}
           originWhitelist={['*']}
@@ -169,6 +190,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
           javaScriptEnabled
           domStorageEnabled
           onMessage={onMessage}
+          onLoadEnd={() => inject('window.mlmFocus && window.mlmFocus()')}
           style={styles.web}
           containerStyle={styles.web}
         />
@@ -179,6 +201,32 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
           </View>
         )}
       </View>
+
+      {showLineInput && (
+        <View style={[styles.inputRow, { borderTopColor: '#222' }]}>
+          <Text style={styles.prompt}>›</Text>
+          <TextInput
+            style={styles.input}
+            value={line}
+            onChangeText={setLine}
+            placeholder={t.vm.terminalLinePlaceholder}
+            placeholderTextColor="#666"
+            autoCapitalize="none"
+            autoCorrect={false}
+            multiline
+            blurOnSubmit={false}
+            onSubmitEditing={submitLine}
+            editable={ready}
+          />
+          <TouchableOpacity
+            style={[styles.sendBtn, { backgroundColor: ready ? '#22c55e' : '#333' }]}
+            onPress={submitLine}
+            disabled={!ready}
+          >
+            <Text style={styles.sendText}>↵</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </SafeAreaView>
   )
 }
@@ -210,4 +258,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#000',
   },
   overlayText: { color: '#888', fontSize: 12 },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    borderTopWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 8,
+  },
+  prompt: { color: '#22c55e', fontFamily: 'monospace', fontSize: 15, paddingBottom: 4 },
+  input: {
+    flex: 1,
+    color: '#e8eaed',
+    fontSize: 13,
+    fontFamily: 'monospace',
+    maxHeight: 96,
+    paddingVertical: 4,
+  },
+  sendBtn: { width: 34, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  sendText: { color: '#000', fontSize: 15, fontWeight: '700' },
 })

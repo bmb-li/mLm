@@ -668,5 +668,6 @@ export type TranslationStrings = {
     terminalAgent: string
     terminalLinux: string
     terminalStartFailed: string
+    terminalLinePlaceholder: string
   }
 }

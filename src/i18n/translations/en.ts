@@ -666,6 +666,7 @@ const en: TranslationStrings = {
     terminalAgent: 'Agent',
     terminalLinux: 'Linux',
     terminalStartFailed: 'Could not start the terminal',
+    terminalLinePlaceholder: 'Type a message and press enter',
   },
 }
 

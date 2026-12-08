@@ -655,6 +655,7 @@ const zh: TranslationStrings = {
     terminalAgent: '智能体',
     terminalLinux: 'Linux',
     terminalStartFailed: '终端启动失败',
+    terminalLinePlaceholder: '输入消息，回车发送（智能体为整行输入）',
   },
 }
 

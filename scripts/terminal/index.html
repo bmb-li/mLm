@@ -69,6 +69,14 @@
           term.reset();
           term.focus();
         };
+        // Line-input mode: keystrokes are typed into a native field instead, so
+        // the pty is driven line by line (the agent REPL is line based and the
+        // kernel's canonical erase cannot delete wide CJK glyphs cleanly).
+        window.mlmSetStdin = function (enabled) {
+          term.options.disableStdin = !enabled;
+          if (enabled) term.focus();
+        };
+        window.mlmFocus = function () { term.focus(); };
         window.mlmReady = function () { post({ type: 'ready', cols: cols, rows: rows }); };
         window.mlmReady();
       })();

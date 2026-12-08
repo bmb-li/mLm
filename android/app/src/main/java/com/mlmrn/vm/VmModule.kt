@@ -61,6 +61,32 @@ class VmModule(private val reactContext: ReactApplicationContext) :
      * running (and keeps the config lock). Only same-uid processes can be
      * killed, which is exactly the set we own.
      */
+    /**
+     * Kill terminal shells left over from a previous app run. Their proot trees
+     * survive the app and pile up, which makes the whole VM feel stuck.
+     * Only processes running our `script -qfc` wrapper are touched, so the
+     * gateway keeps running.
+     */
+    private fun killStrayShellProcesses() {
+        val self = android.os.Process.myPid()
+        File("/proc").listFiles()?.forEach { dir ->
+            val pid = dir.name.toIntOrNull() ?: return@forEach
+            if (pid == self) return@forEach
+            val cmdline = try {
+                File(dir, "cmdline").readText().replace('\u0000', ' ').trim()
+            } catch (_: Throwable) {
+                return@forEach
+            }
+            if (cmdline.contains("script -qfc")) {
+                try {
+                    android.os.Process.killProcess(pid)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        try { Thread.sleep(150) } catch (_: Throwable) {}
+    }
+
     private fun killStrayAgentProcesses() {
         val self = android.os.Process.myPid()
         val proc = File("/proc")
@@ -273,6 +299,7 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                 shellProcess?.let { old ->
                     try { old.destroy() } catch (_: Throwable) {}
                 }
+                killStrayShellProcesses()
                 val process = runner.startShell(command)
                 shellProcess = process
                 Thread {
