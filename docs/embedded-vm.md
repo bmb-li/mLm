@@ -54,19 +54,19 @@ working, holding a partial wake lock so the process is not reclaimed.
 
 ## How the app talks to the agent
 
-`zeroclaw acp` serves ACP (JSON-RPC 2.0) on its own stdin/stdout, so the
-transport is the process pipes:
+The agent is **mLm-agent** (zero-dependency C, see [mlm-agent.md](mlm-agent.md));
+the old zeroclaw ACP path is kept only as a fallback. Either way the transport is
+the process pipes — no port, no pairing code, no bearer token, so nothing else on
+the device can reach the agent:
 
 ```
-chat UI → LlmClient(agent) → AcpClient → stdioTransport → VmModule.writeAgentStdin
-                                 ^                              |
-                                 └── VmAgentStdout events ◄─────┘
+chat UI → LlmClient(agent) → mlmAgentClient → VmModule.writeAgentStdin
+                                 ^                     |
+                                 └── VmAgentStdout ◄───┘
 ```
 
-No port, no pairing code, no bearer token: nothing else on the device can reach
-the agent. The HTTP gateway (`zeroclaw gateway start --port N`) still exists and
-`buildGatewayStartCommand` / `buildPaircodeCommand` keep it usable for debugging,
-but it is not on the default path.
+`8889` is unrelated to this: it is mLm's OpenAI-compatible server, used by the
+agent (and optionally the LAN) to reach the model.
 
 ## Device-validated notes (Redmi K70 Pro, Android 15, no root)
 

@@ -9,9 +9,7 @@ import { useModelContext } from './ModelContext'
 import { useServer } from './ServerContext'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import { setActiveSelection } from '../services/llm/activeSelection'
-import { AcpClient } from '../services/agent/AcpClient'
-import { createAgentClient } from '../services/agent/agentClient'
-import { createStdioSocket } from '../services/agent/stdioTransport'
+import { createMlmAgentClient } from '../services/agent/mlmAgentClient'
 import {
   DEFAULT_AGENT_SETTINGS,
   loadAgentSettings,
@@ -70,7 +68,8 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   const [providers, setProviders] = useState<RemoteProvider[]>([])
   const [selection, setSelection] = useState<LlmSelection>({ ...DEFAULT_SELECTION })
   const [agentSettings, setAgentSettings] = useState<AgentSettings>({ ...DEFAULT_AGENT_SETTINGS })
-  const acpRef = useRef<AcpClient | null>(null)
+  // 智能体进程是共享的，客户端要保持同一个实例（它会记录启动状态）。
+  const mlmAgentRef = useRef<ReturnType<typeof createMlmAgentClient> | null>(null)
   const selectionRef = useRef(selection)
   selectionRef.current = selection
 
@@ -119,24 +118,12 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
       })
     }
     if (selection.mode === 'agent') {
-      // One socket per endpoint; the client keeps the ACP session id, so it
-      // must stay stable across renders.
-      if (!acpRef.current) {
-        acpRef.current = new AcpClient({
-          url: agentSettings.url,
-          token: agentSettings.token,
-          // ACP rides on the agent process' stdio; the gateway WebSocket is
-          // only used when a custom URL is configured.
-          socketFactory: agentSettings.url.startsWith('ws://127.0.0.1')
-            ? createStdioSocket
-            : undefined,
-        })
+      // mLm-agent 跑在 VM 里，通过 stdin/stdout 管道通信：没有端口，
+      // 模型请求由它自己打到 127.0.0.1:8889。
+      if (!mlmAgentRef.current) {
+        mlmAgentRef.current = createMlmAgentClient({ label: 'mLm-agent' })
       }
-      return createAgentClient({
-        acp: acpRef.current,
-        cwd: agentSettings.cwd,
-        label: 'Agent',
-      })
+      return mlmAgentRef.current
     }
     if (!context) return null
     return createLocalClient({

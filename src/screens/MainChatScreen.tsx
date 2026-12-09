@@ -14,7 +14,6 @@ import { useModelContext } from '../contexts/ModelContext'
 import { useLlm } from '../contexts/LlmContext'
 import ProviderManagerModal from '../components/ProviderManagerModal'
 import ModeSwitcher from '../components/ModeSwitcher'
-import AgentWebPanel from '../components/AgentWebPanel'
 import { useStoredCompletionParams, useStoredTTSParams } from '../hooks/useStoredSetting'
 import { useTtsEngine, useTtsAutoSpeak, useTtsSpeed, useTtsVoice, useStoredCustomModels } from '../hooks/useStoredSetting'
 import Speech from '@mhpdev/react-native-speech'
@@ -1743,9 +1742,6 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
           </View>
         }
       />
-      {llmMode === 'agent' ? (
-        <AgentWebPanel />
-      ) : (
       <>
       <ModelSelectorBar
         activeModelName={activeModelName}
@@ -2068,7 +2064,6 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
         </View>
       </KeyboardAvoidingView>
       </>
-      )}
       <CompletionParamsModal visible={showCompletionParams} onClose={() => setShowCompletionParams(false)} onSave={setCompletionParams} />
 
       {actionMenuMsg !== null && (

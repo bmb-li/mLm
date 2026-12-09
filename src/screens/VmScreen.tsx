@@ -14,14 +14,8 @@ import AppHeader from '../components/AppHeader'
 import SettingsSection from '../components/SettingsSection'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
-import {
-  AGENT_CONFIG_PATH,
-  buildAgentStartCommand,
-  buildSelfCheckCommand,
-  buildZeroclawConfig,
-} from '../services/vm/agentConfig'
+import { buildSelfCheckCommand } from '../services/vm/agentConfig'
 import { useLlm } from '../contexts/LlmContext'
-import { loadServerSettings } from '../services/tcp/serverSettings'
 import { ensureAgentRunning } from '../services/vm/ensureAgent'
 import {
   getVmStatus,
@@ -29,10 +23,8 @@ import {
   isVmSupported,
   readVmLog,
   runInVm,
-  startVmProcess,
   stopVmProcess,
   subscribeVmProgress,
-  writeVmFile,
 } from '../services/vm/VmBridge'
 import type { VmStatus } from '../services/vm/types'
 
@@ -95,19 +87,12 @@ export default function VmScreen({ navigation }: { navigation: any }) {
     setMessage(null)
     try {
       const model = activeModelId || 'default'
-      // Point the agent back at mLm's own OpenAI-compatible server so the
-      // local/remote switch keeps working without touching VM config.
-      const serverSettings = await loadServerSettings()
-      const config = buildZeroclawConfig({
-        endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
-        model,
-        apiKey: serverSettings.apiKey,
-      })
-      await writeVmFile(AGENT_CONFIG_PATH, config)
-      await startVmProcess(buildAgentStartCommand({
-        endpointUrl: 'http://127.0.0.1:8889/v1/chat/completions',
-        model,
-      }))
+      // mLm-agent 的配置由 ensureAgentRunning 统一写（endpoint / model / api key），
+      // 然后用 stdio 管道启动，不占端口。
+      const agent = await ensureAgentRunning(model)
+      if (!agent.running) {
+        throw new Error(agent.error || agent.reason || 'agent did not start')
+      }
       await refresh()
       setMessage({ kind: 'ok', text: t.vm.running })
     } catch (error: any) {

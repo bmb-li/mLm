@@ -29,6 +29,21 @@ the zeroclaw agent binary.
 
 Without it the build still succeeds but "虚拟机" reports missing assets.
 
+### 智能体资产（mLm-agent）
+
+智能体是自研的零依赖 C 程序（仓库 `../mLm-agent`），不在 `fetch-vm-assets.sh`
+里。改动智能体源码后需要重新打包进 APK：
+
+```bash
+./scripts/build-agent.sh    # NDK 交叉编译 -> android/app/src/vmAssets/vm/agent.tgz
+```
+
+- 必须静态链接：proot 的 rootfs 没有 `/system/bin/linker64`，动态 bionic 二进制跑不起来
+- 包内同时带 `src/` 与 `Makefile`，VM 里装了 gcc 就能 `make` 自更新
+- 运行时由 `VmModule.installAgentAssets()` 解包到 `/root/.mlm/agent`
+- 通信是 stdio 管道（`--stdio`），**不占端口**；8889 仍是给局域网用的推理服务
+- 细节见 `docs/mlm-agent.md`
+
 ### Debug APK (safe workflow, no C++ build from source)
 
 ```bash

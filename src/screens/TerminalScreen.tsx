@@ -16,13 +16,11 @@ import { WebView } from 'react-native-webview'
 import AppHeader from '../components/AppHeader'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
-import { useLlm } from '../contexts/LlmContext'
 import { useServer } from '../contexts/ServerContext'
-import { ensureAgentRunning } from '../services/vm/ensureAgent'
+import { ensureAgentInstalled } from '../services/vm/ensureAgent'
 import {
   buildShellCommand,
   startVmShell,
-  stopVmProcess,
   stopVmShell,
   subscribeVmShellOutput,
   writeVmShellInput,
@@ -44,7 +42,6 @@ type SessionMode = 'agent' | 'linux'
 export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
   const { t } = useI18n()
-  const { agentModel } = useLlm()
   const server = useServer()
   const colors = theme.colors
   const { width, height } = useWindowDimensions()
@@ -76,13 +73,12 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     setError(null)
     await stopVmShell().catch(() => {})
     if (nextMode === 'agent') {
-      // The REPL calls mLm's own OpenAI-compatible server, so it must be up.
+      // 终端里的 agent 用的是 8889 上的推理服务，先确保它在跑。
       if (!server.state.isRunning) {
         await server.startServer().catch(() => {})
       }
-      // `zeroclaw agent` needs exclusive ownership of the config state.
-      await stopVmProcess().catch(() => {})
-      await new Promise(resolve => setTimeout(resolve, 400))
+      // 解包 /root/.mlm/agent（二进制 + 源码）后就能直接进 REPL。
+      await ensureAgentInstalled().catch(() => {})
     }
     const ok = await startVmShell(
       buildShellCommand({ mode: nextMode, cols: colsRef.current, rows: rowsRef.current }),
@@ -100,7 +96,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     return () => {
       unsubscribe()
       stopVmShell().catch(() => {})
-      ensureAgentRunning(agentModel).catch(() => {})
+      ensureAgentInstalled().catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -135,14 +131,14 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     setMode(nextMode)
     setLine('')
     if (mode === 'agent') {
-      ensureAgentRunning(agentModel).catch(() => {})
+      ensureAgentInstalled().catch(() => {})
     }
     // Remounting the WebView gives a fresh xterm (clean buffer + focus) instead
     // of trying to reset a live one, which used to leave an unfocused terminal
     // that swallowed every keystroke.
     startedRef.current = false
     setEpoch(value => value + 1)
-  }, [agentModel, mode])
+  }, [mode])
 
   const restart = useCallback(async () => {
     startedRef.current = false

@@ -29,6 +29,7 @@ interface NativeVmModule {
   writeGuestFile(relativePath: string, content: string, executable: boolean): Promise<string>
   readGuestFile(relativePath: string): Promise<string | null>
   installWebAssets(): Promise<boolean>
+  installAgentAssets(force: boolean): Promise<boolean>
   startShell(command: string): Promise<boolean>
   writeShellInput(data: string): Promise<boolean>
   stopShell(): Promise<boolean>
@@ -143,6 +144,17 @@ export async function writeVmFile(
   }
 }
 
+/** Unpack the bundled mLm-agent binary + sources into /root/.mlm/agent. */
+export async function installAgentAssets(force = false): Promise<boolean> {
+  const module = getModule()
+  if (!module) return false
+  try {
+    return await module.installAgentAssets(force)
+  } catch {
+    return false
+  }
+}
+
 /** Unpack the bundled agent dashboard build inside the guest. */
 export async function installWebAssets(): Promise<boolean> {
   const module = getModule()
@@ -181,10 +193,10 @@ export function buildShellCommand(opts: {
   rows: number
   cols: number
 }): string {
-  // The REPL refuses to start while any process (even a dead one) owns the
-  // config lock, so clear it right before exec.
+  // 智能体用独立会话（terminal），避免和 App 里的 stdio 进程抢同一份 transcript；
+  // 端点/模型来自 /root/.mlm/agent/config.json，无需在这里传密钥。
   const inner = opts.mode === 'agent'
-    ? 'rm -f /root/.zeroclaw/data/.lifecycle/*.lock 2>/dev/null; exec /usr/local/bin/zeroclaw agent --agent main'
+    ? 'export HOME=/root; exec /root/.mlm/agent/mlm-agent --session terminal'
     : 'exec /bin/bash --noprofile --norc -i'
   // `script(1)` allocates a PTY, so the child sees a real tty (vim/less/agent
   // REPL work). stty runs inside the pty to give it a usable window size.

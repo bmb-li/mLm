@@ -1,37 +1,49 @@
 /**
- * Brings the agent up on demand.
+ * 让 mLm-agent 在 VM 里可用、可运行。
  *
- * Called when the user switches to agent mode: the sandbox is the "VM", so
- * "start the VM" means "make sure the agent runtime is running and pointed at
- * mLm's own inference server".
+ * 三件事：
+ *   1. 把打包在 APK 里的 agent 资产解包到 /root/.mlm/agent（二进制 + 源码）；
+ *   2. 写 config.json，让 agent 指向 mLm 自己的 OpenAI 兼容服务（8889）；
+ *   3. 用 stdio 管道把它启动起来（没有端口，App 独占）。
+ *
+ * 8889 上那个 TCP 服务本身是给局域网用的推理接口，和这里的进程间通信互不影响。
  */
 
 import { loadServerSettings } from '../tcp/serverSettings'
 import {
-  AGENT_CONFIG_PATH,
-  AGENT_WEB_DIST_DIR,
-  DEFAULT_AGENT_PORT,
-  buildGatewayStartCommand,
-  buildZeroclawConfig,
-  mergeZeroclawConfig,
-} from './agentConfig'
+  buildAgentCommand,
+  buildAgentConfig,
+  AGENT_HOME,
+} from '../agent/mlmAgentProtocol'
 import {
   getVmStatus,
-  installWebAssets,
   isVmSupported,
   readVmFile,
-  startVmProcess,
+  runInVm,
+  startAgentStdio,
   stopVmProcess,
   writeVmFile,
 } from './VmBridge'
+import { AGENT_CONFIG_GUEST_PATH, ensureAgentInstalled } from './agentAssets'
 
+/** agent 通过它调用本机模型；这是 loopback，不会暴露到局域网。 */
 export const MLM_ENDPOINT = 'http://127.0.0.1:8889/v1/chat/completions'
+
+export { AGENT_CONFIG_GUEST_PATH, ensureAgentInstalled }
 
 export interface EnsureAgentResult {
   started: boolean
   running: boolean
-  reason?: 'unsupported' | 'not-installed' | 'already-running' | 'failed'
+  reason?: 'unsupported' | 'not-installed' | 'missing-assets' | 'already-running' | 'failed'
   error?: string
+}
+
+/** 首次使用：在 VM 里装 gcc 才能自己重编，属于可选能力。 */
+export async function buildAgentInVm(): Promise<{ ok: boolean; log: string }> {
+  const status = await getVmStatus()
+  if (!status.installed) return { ok: false, log: 'VM 未安装' }
+  const result = await runInVm(`export HOME=/root; cd ${AGENT_HOME} && make 2>&1`, 180_000)
+  return { ok: result.exitCode === 0, log: result.output }
 }
 
 export async function ensureAgentRunning(model: string): Promise<EnsureAgentResult> {
@@ -46,36 +58,44 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
 
   try {
     const server = await loadServerSettings()
-    const config = buildZeroclawConfig({
-      endpointUrl: MLM_ENDPOINT,
+
+    // 二进制和源码都由 APK 提供：解包后即可运行，想在 VM 里重编再装 gcc。
+    const installed = await ensureAgentInstalled()
+    if (!installed) {
+      return {
+        started: false,
+        running: false,
+        reason: 'missing-assets',
+        error: 'APK 里缺少 vm/agent.tgz（构建时先跑 scripts/build-agent.sh）',
+      }
+    }
+
+    const config = buildAgentConfig({
+      endpoint: MLM_ENDPOINT,
       model: model || 'default',
       apiKey: server.apiKey,
-      port: DEFAULT_AGENT_PORT,
-      // The embedded dashboard is loaded straight into a WebView, so the
-      // pairing handshake is skipped. The listener is loopback-only.
-      requirePairing: false,
-      webDistDir: AGENT_WEB_DIST_DIR,
+      memory: 'main',
+      autonomy: 2,
     })
-    // The native side keeps this idempotent: it only restarts when the live
-    // process was not started with our pipes (e.g. an earlier gateway run).
-    const existing = await readVmFile(AGENT_CONFIG_PATH)
-    const next = mergeZeroclawConfig(existing, config)
-    const configChanged = next !== (existing || '')
-    if (configChanged) {
-      await writeVmFile(AGENT_CONFIG_PATH, next)
-      // A running gateway keeps its in-memory config, so apply changes by
-      // restarting it (only when something actually changed).
+    const existing = await readVmFile(AGENT_CONFIG_GUEST_PATH)
+    const changed = (existing || '').trim() !== config.trim()
+    if (changed) {
+      await writeVmFile(AGENT_CONFIG_GUEST_PATH, config)
+      // 运行中的 agent 已经把旧配置读进内存，改配置需要重启。
       await stopVmProcess().catch(() => {})
     }
-    // The dashboard is plain static files on disk (gateway.web_dist_dir), so it
-    // can be restyled without rebuilding the Rust binary. Unpack the bundled
-    // build, then run the gateway and let the WebView talk to it.
-    await installWebAssets()
-    await startVmProcess(
-      buildGatewayStartCommand({ endpointUrl: MLM_ENDPOINT, model, port: DEFAULT_AGENT_PORT }),
-    )
-    return { started: !status.agentRunning, running: true }
+
+    const started = await startAgentStdio(buildAgentCommand())
+    return {
+      started: changed || !status.agentRunning,
+      running: !!started?.running,
+    }
   } catch (error: any) {
-    return { started: false, running: false, reason: 'failed', error: error?.message || String(error) }
+    return {
+      started: false,
+      running: false,
+      reason: 'failed',
+      error: error?.message || String(error),
+    }
   }
 }

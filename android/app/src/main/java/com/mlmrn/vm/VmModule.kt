@@ -461,6 +461,58 @@ class VmModule(private val reactContext: ReactApplicationContext) :
         }.start()
     }
 
+    /**
+     * 把 assets/vm/agent.tgz 解包到 guest 的 /root/.mlm/agent。
+     *
+     * 里面是静态链接的 arm64 二进制 + 源码 + Makefile：二进制让 agent 开箱即用，
+     * 源码让它在 VM 里改自己、自己重编（self_build）。解包后补上可执行位，
+     * 因为 TarExtractor 不还原文件权限。
+     */
+    @ReactMethod
+    fun installAgentAssets(force: Boolean, promise: Promise) {
+        Thread {
+            try {
+                val target = File(paths.rootfs, "root/.mlm/agent")
+                target.mkdirs()
+                val binary = File(target, "mlm-agent")
+                // 同一个 APK 版本内只解包一次：智能体会改自己的 src/，
+                // 每次启动都覆盖会把它的改动抹掉。升级 APK 后才重新下发。
+                val marker = File(target, ".apk-version")
+                val version = appVersionCode()
+                if (!force && binary.exists() && marker.exists() && marker.readText().trim() == version) {
+                    binary.setExecutable(true, false)
+                    promise.resolve(true)
+                    return@Thread
+                }
+                val stream = try {
+                    reactContext.assets.open("vm/agent.tgz")
+                } catch (_: Throwable) {
+                    promise.resolve(false)
+                    return@Thread
+                }
+                stream.use { raw ->
+                    java.io.BufferedInputStream(raw, 128 * 1024).use { buffered ->
+                        java.util.zip.GZIPInputStream(buffered, 128 * 1024).use { gzip ->
+                            TarExtractor.extract(gzip, target)
+                        }
+                    }
+                }
+                binary.setExecutable(true, false)
+                marker.writeText(version)
+                promise.resolve(binary.exists())
+            } catch (error: Throwable) {
+                promise.reject("VM_AGENT_ASSETS_FAILED", error.message, error)
+            }
+        }.start()
+    }
+
+    /** 当前 APK 的 versionCode（老系统没有 longVersionCode）。 */
+    private fun appVersionCode(): String {
+        val info = reactContext.packageManager.getPackageInfo(reactContext.packageName, 0)
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        return code.toString()
+    }
+
     /** Read a file from the guest (used to merge the agent config). */
     @ReactMethod
     fun readGuestFile(relativePath: String, promise: Promise) {
