@@ -47,13 +47,16 @@ mlm-agent ──stdin (JSON 行)──>  VmModule.startAgentStdio
    与磁盘上的内容不同时先 `stopVmProcess()`，让新配置生效；
 4. `startAgentStdio('/root/.mlm/agent/mlm-agent --stdio')`。
 
+写配置单独抽成了 `writeAgentConfig(model)`：终端页只需要它（REPL 启动时读一次
+config.json），不想顺带把 App 的 stdio 进程也拉起来。
+
 调用点：
 
 | 场景 | 位置 |
 |---|---|
 | 切到智能体模式 | `LlmContext` 的 effect（顺带拉起 8889） |
 | VM 页「启动」 | `VmScreen.handleStart` |
-| 终端页 agent 会话 | `TerminalScreen` + `buildShellCommand` |
+| 终端页 agent 会话 | `TerminalScreen`（只 `writeAgentConfig`）+ `buildShellCommand` |
 
 终端页用的是**独立进程**（`--session terminal`），和 App 的 stdio 进程互不干扰；
 两边共享的只有 `memory/` 下的长期记忆。

@@ -46,6 +46,26 @@ export async function buildAgentInVm(): Promise<{ ok: boolean; log: string }> {
   return { ok: result.exitCode === 0, log: result.output }
 }
 
+/**
+ * 写 config.json（端点 / 模型 / 密钥）。终端会话也需要它，但不该顺带
+ * 启动 App 用的 stdio 进程，所以单独拆出来。
+ */
+export async function writeAgentConfig(model: string): Promise<boolean> {
+  const server = await loadServerSettings()
+  const config = buildAgentConfig({
+    endpoint: MLM_ENDPOINT,
+    model: model || 'default',
+    apiKey: server.apiKey,
+    memory: 'main',
+    autonomy: 2,
+  })
+  const existing = await readVmFile(AGENT_CONFIG_GUEST_PATH)
+  const changed = (existing || '').trim() !== config.trim()
+  if (!changed) return false
+  await writeVmFile(AGENT_CONFIG_GUEST_PATH, config)
+  return true
+}
+
 export async function ensureAgentRunning(model: string): Promise<EnsureAgentResult> {
   if (!isVmSupported()) {
     return { started: false, running: false, reason: 'unsupported' }
@@ -57,8 +77,6 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
   }
 
   try {
-    const server = await loadServerSettings()
-
     // 二进制和源码都由 APK 提供：解包后即可运行，想在 VM 里重编再装 gcc。
     const installed = await ensureAgentInstalled()
     if (!installed) {
@@ -70,21 +88,12 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
       }
     }
 
-    const config = buildAgentConfig({
-      endpoint: MLM_ENDPOINT,
-      model: model || 'default',
-      apiKey: server.apiKey,
-      memory: 'main',
-      autonomy: 2,
-    })
-    const existing = await readVmFile(AGENT_CONFIG_GUEST_PATH)
-    const changed = (existing || '').trim() !== config.trim()
-    if (changed) {
-      await writeVmFile(AGENT_CONFIG_GUEST_PATH, config)
-      // 运行中的 agent 已经把旧配置读进内存，改配置需要重启。
+    const changed = await writeAgentConfig(model)
+    if (changed && status.agentRunning) {
+      // 运行中的进程已经把旧配置读进内存，换配置要重启（只停管道进程，
+      // 不动终端页那个独立的 REPL）。
       await stopVmProcess().catch(() => {})
     }
-
     const started = await startAgentStdio(buildAgentCommand())
     return {
       started: changed || !status.agentRunning,

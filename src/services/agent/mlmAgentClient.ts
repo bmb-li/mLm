@@ -51,7 +51,9 @@ export function createVmTransport(): AgentTransport {
     async prepare() {
       // 资产来自 APK（vm/agent.tgz）；第一次进智能体模式时解包。
       const installed = await ensureAgentInstalled()
-      if (!installed) throw new Error('缺少 vm/agent.tgz，先执行 scripts/build-agent.sh')
+      if (!installed) {
+        throw new Error('虚拟机未安装，或 APK 里缺少 vm/agent.tgz（先执行 scripts/build-agent.sh）')
+      }
       const result = await startAgentStdio(buildAgentCommand())
       if (!result?.running) throw new Error('agent process did not start')
     },

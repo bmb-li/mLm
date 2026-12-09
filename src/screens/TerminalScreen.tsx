@@ -16,8 +16,9 @@ import { WebView } from 'react-native-webview'
 import AppHeader from '../components/AppHeader'
 import { useTheme } from '../contexts/ThemeContext'
 import { useI18n } from '../contexts/I18nContext'
+import { useLlm } from '../contexts/LlmContext'
 import { useServer } from '../contexts/ServerContext'
-import { ensureAgentInstalled } from '../services/vm/ensureAgent'
+import { ensureAgentInstalled, writeAgentConfig } from '../services/vm/ensureAgent'
 import {
   buildShellCommand,
   startVmShell,
@@ -42,6 +43,7 @@ type SessionMode = 'agent' | 'linux'
 export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
   const { t } = useI18n()
+  const { agentModel } = useLlm()
   const server = useServer()
   const colors = theme.colors
   const { width, height } = useWindowDimensions()
@@ -77,8 +79,10 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
       if (!server.state.isRunning) {
         await server.startServer().catch(() => {})
       }
-      // 解包 /root/.mlm/agent（二进制 + 源码）后就能直接进 REPL。
+      // 解包 /root/.mlm/agent（二进制 + 源码）并写入当前模型/密钥，
+      // 然后就能直接进 REPL（它启动时读一次 config.json）。
       await ensureAgentInstalled().catch(() => {})
+      await writeAgentConfig(agentModel).catch(() => {})
     }
     const ok = await startVmShell(
       buildShellCommand({ mode: nextMode, cols: colsRef.current, rows: rowsRef.current }),
@@ -87,7 +91,7 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     if (!ok) setError(t.vm.terminalStartFailed)
     // Direct keystrokes only for the Linux session.
     inject(`window.mlmSetStdin && window.mlmSetStdin(${nextMode === 'linux'})`)
-  }, [inject, server, t])
+  }, [agentModel, inject, server, t])
 
   useEffect(() => {
     const unsubscribe = subscribeVmShellOutput(chunk => {
@@ -96,7 +100,6 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     return () => {
       unsubscribe()
       stopVmShell().catch(() => {})
-      ensureAgentInstalled().catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -130,9 +133,6 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     if (nextMode === mode) return
     setMode(nextMode)
     setLine('')
-    if (mode === 'agent') {
-      ensureAgentInstalled().catch(() => {})
-    }
     // Remounting the WebView gives a fresh xterm (clean buffer + focus) instead
     // of trying to reset a live one, which used to leave an unfocused terminal
     // that swallowed every keystroke.
