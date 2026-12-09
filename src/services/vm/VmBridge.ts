@@ -14,6 +14,7 @@ import { EMPTY_STATUS } from './types'
 const MODULE_NAME = 'VmModule'
 export const VM_PROGRESS_EVENT = 'VmInstallProgress'
 export const VM_AGENT_STDOUT_EVENT = 'VmAgentStdout'
+export const VM_AGENT_EXIT_EVENT = 'VmAgentExit'
 export const VM_SHELL_OUTPUT_EVENT = 'VmShellOutput'
 
 interface NativeVmModule {
@@ -92,6 +93,15 @@ export async function writeAgentStdin(data: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * agent 进程自己退出（崩溃/被杀）时触发一次。
+ * 主动 stopVmProcess() 不会触发，避免和"停止按钮"的收尾逻辑打架。
+ */
+export function subscribeAgentExit(handler: () => void): () => void {
+  const subscription = DeviceEventEmitter.addListener(VM_AGENT_EXIT_EVENT, () => handler())
+  return () => subscription.remove()
 }
 
 export function subscribeAgentStdout(handler: (line: string) => void): () => void {

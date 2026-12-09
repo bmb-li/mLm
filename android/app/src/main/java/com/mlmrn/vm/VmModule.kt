@@ -31,6 +31,9 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     companion object {
         const val EVENT_PROGRESS = "VmInstallProgress"
         const val EVENT_AGENT_STDOUT = "VmAgentStdout"
+
+        /** agent 自己退出（崩溃/被系统杀掉）时发一次；被我们主动停掉时不发。 */
+        const val EVENT_AGENT_EXIT = "VmAgentExit"
         const val EVENT_SHELL_OUTPUT = "VmShellOutput"
     }
 
@@ -268,6 +271,18 @@ class VmModule(private val reactContext: ReactApplicationContext) :
                             }
                         }
                     } catch (_: Throwable) {
+                    } finally {
+                        // stdout 到 EOF：进程退出了。被 stopDetached 主动停掉时
+                        // agentPiped 已清空，所以不会误报。
+                        if (agentPiped && agentProcess === process) {
+                            agentPiped = false
+                            agentProcess = null
+                            VmForegroundService.stop(reactContext)
+                            reactContext.emitDeviceEvent(
+                                EVENT_AGENT_EXIT,
+                                Arguments.createMap().apply { putBoolean("running", false) },
+                            )
+                        }
                     }
                 }.apply { isDaemon = true }.start()
 

@@ -20,7 +20,10 @@ class FakeTransport implements AgentTransport {
   sent: string[] = []
   stopped = 0
   private handler: ((line: string) => void) | null = null
+  private exitHandler: (() => void) | null = null
   private alive = false
+  /** 模拟管道已断（进程被杀）。 */
+  failSend = false
 
   async prepare(): Promise<void> {
     this.started += 1
@@ -28,6 +31,7 @@ class FakeTransport implements AgentTransport {
   }
 
   send(line: string): void {
+    if (this.failSend) throw new Error('agent is not running')
     this.sent.push(line)
   }
 
@@ -50,6 +54,19 @@ class FakeTransport implements AgentTransport {
 
   async isRunning(): Promise<boolean> {
     return this.alive
+  }
+
+  /** 模拟 agent 进程自己退出。 */
+  crash(): void {
+    this.alive = false
+    this.exitHandler?.()
+  }
+
+  subscribeExit(handler: () => void): () => void {
+    this.exitHandler = handler
+    return () => {
+      this.exitHandler = null
+    }
   }
 
   /** 模拟 agent 在 stdout 上吐一行。 */
@@ -206,6 +223,27 @@ describe('lLm 客户端', () => {
     const { promise } = await client.start({ messages: [{ role: 'user', content: 'x' }] } as any)
     transport.emit({ v: 1, type: 'error', message: 'model request failed' })
     await expect(promise).rejects.toThrow('model request failed')
+  })
+
+  test('管道断开时这一轮直接报错，不会永远停在流式状态', async () => {
+    const transport = new FakeTransport()
+    const client = createMlmAgentClient({ transport })
+    await transport.prepare()
+    transport.failSend = true
+    const { promise } = await client.start({ messages: [{ role: 'user', content: 'x' }] } as any)
+    await expect(promise).rejects.toThrow('agent is not running')
+  })
+
+  test('进程中途崩溃时这一轮报错，下一轮会重新拉起', async () => {
+    const { transport, client } = mkClient()
+    const { promise } = await client.start({ messages: [{ role: 'user', content: 'x' }] } as any)
+    transport.emit({ v: 1, type: 'delta', text: '半句' })
+    transport.crash()
+    await expect(promise).rejects.toThrow('智能体进程已退出')
+
+    await client.start({ messages: [{ role: 'user', content: 'y' }] } as any)
+    transport.emit({ v: 1, type: 'done' })
+    expect(transport.started).toBe(2)
   })
 
   test('restart_required（self_build 换二进制）按中断收尾，并允许重启', async () => {

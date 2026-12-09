@@ -16,6 +16,7 @@ import {
   isVmProcessRunning,
   startAgentStdio,
   stopVmProcess,
+  subscribeAgentExit,
   subscribeAgentStdout,
   writeAgentStdin,
 } from '../vm/VmBridge'
@@ -35,14 +36,16 @@ import {
 export interface AgentTransport {
   /** 确保二进制在位、进程已启动（native 侧幂等：已在运行则直接返回）。 */
   prepare(): Promise<void>
-  /** 写一行到 agent 的 stdin。 */
-  send(line: string): void
+  /** 写一行到 agent 的 stdin；返回 Promise 时，写入失败会走 reject。 */
+  send(line: string): void | Promise<void>
   /** 订阅 agent 的 stdout；返回取消订阅函数。 */
   subscribe(handler: (line: string) => void): () => void
   /** 结束进程（取消一次生成时用）。 */
   stop(): Promise<void>
   /** 进程是否还活着（配置变更后可能被外部重启）。 */
   isRunning(): Promise<boolean>
+  /** 进程自己退出时回调（主动 stop 不触发）。 */
+  subscribeExit(handler: () => void): () => void
 }
 
 /** 默认传输：真实的 VM 管道。 */
@@ -57,8 +60,9 @@ export function createVmTransport(): AgentTransport {
       const result = await startAgentStdio(buildAgentCommand())
       if (!result?.running) throw new Error('agent process did not start')
     },
-    send(line: string) {
-      writeAgentStdin(line).catch(() => {})
+    async send(line: string) {
+      // 不吞错误：进程挂了要让这一轮报错，而不是永远转圈。
+      await writeAgentStdin(line)
     },
     subscribe(handler: (line: string) => void) {
       return subscribeAgentStdout(line => {
@@ -74,6 +78,9 @@ export function createVmTransport(): AgentTransport {
       } catch {
         return false
       }
+    },
+    subscribeExit(handler: () => void) {
+      return subscribeAgentExit(handler)
     },
   }
 }
@@ -115,6 +122,7 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
   let started = false
   let starting: Promise<void> | null = null
   let unsubscribe: (() => void) | null = null
+  let unsubscribeExit: (() => void) | null = null
   let pending: PendingTurn | null = null
 
   const emit = (event: AgentEvent) => {
@@ -184,6 +192,17 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
     }
   }
 
+  /** 进程自己没了：这一轮不能一直转圈，按错误收尾。 */
+  const handleExit = () => {
+    started = false
+    if (!pending) return
+    if (pending.cancelled) {
+      settle({ text: pending.state.text, content: pending.state.text, interrupted: true })
+    } else {
+      settle(null, new Error('智能体进程已退出，请重试'))
+    }
+  }
+
   const ensureStarted = async (): Promise<void> => {
     if (started) {
       // 配置变更（换模型）会把进程重启，这里要能发现并重新拉起。
@@ -192,6 +211,7 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
     }
     if (starting) return starting
     unsubscribe = unsubscribe || transport.subscribe(handleLine)
+    unsubscribeExit = unsubscribeExit || transport.subscribeExit(handleExit)
     starting = transport
       .prepare()
       .then(() => {
@@ -203,8 +223,28 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
     return starting
   }
 
+  /**
+   * 写一帧；写入失败（进程已死）时按错误收尾，并标记需要重新启动。
+   */
+  const write = (line: string, onError?: (error: unknown) => void) => {
+    const fail = (error: unknown) => {
+      if (!onError) return
+      started = false
+      onError(error)
+    }
+    try {
+      const result = transport.send(line)
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        ;(result as Promise<void>).catch(fail)
+      }
+    } catch (error) {
+      fail(error)
+    }
+  }
+
   /** 新会话：agent 的 transcript 清空，长期记忆保留。 */
-  const newSession = (id: string) => transport.send(frameSessionNew(id))
+  const newSession = (id: string, onError?: (error: unknown) => void) =>
+    write(frameSessionNew(id), onError)
 
   return {
     mode: 'agent',
@@ -226,15 +266,20 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
         reject: () => {},
         cancelled: false,
       }
-      sessionCounter += 1
-      newSession(`app-${Date.now().toString(36)}-${sessionCounter.toString(36)}`)
-
       const promise = new Promise<LlmResult>((resolve, reject) => {
         turn.resolve = resolve
         turn.reject = reject
       })
+      // 写入失败可能同步发生（管道已断），先挂一个空 catch 防止
+      // "unhandled rejection" 在网络/进程刚挂的瞬间把 App 带崩。
+      promise.catch(() => {})
+      // 先登记 pending 再写：万一管道已经断了，这一轮要 reject，而不是悬着。
       pending = turn
-      transport.send(frameUser(text))
+
+      sessionCounter += 1
+      const sessionId = `app-${Date.now().toString(36)}-${sessionCounter.toString(36)}`
+      newSession(sessionId, error => settle(null, error))
+      write(frameUser(text), error => settle(null, error))
 
       return {
         promise,
@@ -243,7 +288,7 @@ export function createMlmAgentClient(options: MlmAgentClientOptions = {}): LlmCl
           pending.cancelled = true
           // agent 的读取是阻塞的，`cancel` 帧要到这一轮结束才会被处理；
           // 直接结束进程更彻底，状态都在磁盘上，下一轮会重新启动。
-          transport.send(frameCancel())
+          write(frameCancel())
           void transport.stop().finally(() => {
             started = false
             settle({ text: pending?.state.text || '', content: pending?.state.text || '', interrupted: true })
