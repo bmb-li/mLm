@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -19,6 +18,7 @@ import { useI18n } from '../contexts/I18nContext'
 import { useLlm } from '../contexts/LlmContext'
 import { useServer } from '../contexts/ServerContext'
 import { ensureAgentInstalled, writeAgentConfig } from '../services/vm/ensureAgent'
+import { syncDeviceBridgeToGuest } from '../services/device/deviceBridge'
 import {
   buildShellCommand,
   startVmShell,
@@ -26,19 +26,27 @@ import {
   subscribeVmShellOutput,
   writeVmShellInput,
 } from '../services/vm/VmBridge'
+import {
+  getCanvasHistory,
+  pushCanvasCommand,
+  subscribeBrowser,
+  subscribeCanvas,
+  takePendingBrowserRequest,
+} from '../services/display/displayBus'
+import { normalizeBrowserUrl } from '../services/display/browserUrl'
+import { CANVAS_HTML } from '../services/display/canvasHtml'
 
-type SessionMode = 'agent' | 'linux'
+type TerminalMode = 'agent' | 'linux'
+type SessionMode = TerminalMode | 'canvas' | 'browser'
 
 /**
- * Terminal for the guest.
+ * 终端 / 画板 / 浏览器。
  *
- * xterm.js (in a WebView) renders the output; the pty comes from `script(1)`
- * inside the VM. Input differs per session because the two programs do:
- *
- *  - Linux: keystrokes go straight to the pty (readline, vim, htop…).
- *  - Agent: the REPL reads whole lines in canonical mode, and the kernel's
- *    canonical erase cannot delete double-width CJK glyphs, so typing is done
- *    in a native TextInput and submitted line by line.
+ * - 智能体 / Linux：xterm.js（WebView）+ 虚拟机里的 pty（`script(1)`）。
+ *   智能体是整行输入（原生 TextInput），Linux 是逐键输入。
+ * - 画板：一个 1000×1600 逻辑坐标的 canvas，人可以手绘；智能体/虚拟机可以
+ *   通过设备能力桥下发绘图、文字、图片、HTML 指令，相当于一个显示器。
+ * - 浏览器：内置 WebView 浏览器，可打开网页应用、上网；智能体也能让它打开地址。
  */
 export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { theme } = useTheme()
@@ -49,39 +57,58 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
   const { width, height } = useWindowDimensions()
 
   const [mode, setMode] = useState<SessionMode>('agent')
+  const [termMode, setTermMode] = useState<TerminalMode>('agent')
   const [epoch, setEpoch] = useState(0)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [line, setLine] = useState('')
-  const webRef = useRef<WebView | null>(null)
+  const [visitedCanvas, setVisitedCanvas] = useState(false)
+  const [visitedBrowser, setVisitedBrowser] = useState(false)
+
+  // Browser state
+  const [browserUrl, setBrowserUrl] = useState('')
+  const [browserTarget, setBrowserTarget] = useState('')
+  const [browserCanGoBack, setBrowserCanGoBack] = useState(false)
+  const [browserCanGoForward, setBrowserCanGoForward] = useState(false)
+  const [browserLoading, setBrowserLoading] = useState(false)
+
+  const termRef = useRef<WebView | null>(null)
+  const canvasRef = useRef<WebView | null>(null)
+  const browserRef = useRef<WebView | null>(null)
+  const canvasReadyRef = useRef(false)
   const colsRef = useRef(80)
   const rowsRef = useRef(24)
   const startedRef = useRef(false)
 
   const cols = Math.max(40, Math.floor((width - 12) / 7.2))
-  const rows = Math.max(12, Math.floor((height - (mode === 'agent' ? 320 : 260)) / 16))
+  const rows = Math.max(12, Math.floor((height - (termMode === 'agent' ? 320 : 260)) / 16))
 
   useEffect(() => {
     colsRef.current = cols
     rowsRef.current = rows
   }, [cols, rows])
 
-  const inject = useCallback((js: string) => {
-    webRef.current?.injectJavaScript(`${js}; true;`)
+  const injectTerm = useCallback((js: string) => {
+    termRef.current?.injectJavaScript(`${js}; true;`)
+  }, [])
+  const injectCanvas = useCallback((js: string) => {
+    canvasRef.current?.injectJavaScript(`${js}; true;`)
   }, [])
 
-  const startSession = useCallback(async (nextMode: SessionMode) => {
+  const startSession = useCallback(async (nextMode: TerminalMode) => {
     setReady(false)
     setError(null)
     await stopVmShell().catch(() => {})
+    // 无论进智能体还是 Linux 会话，都确保 agent 资产（含 mlm-device CLI）
+    // 与设备能力桥配置已就位，VM shell 里可以直接用 mlm-device。
+    await ensureAgentInstalled().catch(() => {})
+    await syncDeviceBridgeToGuest().catch(() => {})
     if (nextMode === 'agent') {
       // 终端里的 agent 用的是 8889 上的推理服务，先确保它在跑。
       if (!server.state.isRunning) {
         await server.startServer().catch(() => {})
       }
-      // 解包 /root/.mlm/agent（二进制 + 源码）并写入当前模型/密钥，
-      // 然后就能直接进 REPL（它启动时读一次 config.json）。
-      await ensureAgentInstalled().catch(() => {})
+      // 写入当前模型/密钥，REPL 启动时读一次 config.json。
       await writeAgentConfig(agentModel).catch(() => {})
     }
     const ok = await startVmShell(
@@ -90,12 +117,13 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     setReady(ok)
     if (!ok) setError(t.vm.terminalStartFailed)
     // Direct keystrokes only for the Linux session.
-    inject(`window.mlmSetStdin && window.mlmSetStdin(${nextMode === 'linux'})`)
-  }, [agentModel, inject, server, t])
+    injectTerm(`window.mlmSetStdin && window.mlmSetStdin(${nextMode === 'linux'})`)
+  }, [agentModel, injectTerm, server, t])
 
+  // 终端 pty 输出 -> xterm
   useEffect(() => {
     const unsubscribe = subscribeVmShellOutput(chunk => {
-      inject(`window.mlmWrite && window.mlmWrite(${JSON.stringify(chunk)})`)
+      injectTerm(`window.mlmWrite && window.mlmWrite(${JSON.stringify(chunk)})`)
     })
     return () => {
       unsubscribe()
@@ -104,7 +132,44 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const onMessage = useCallback(async (event: any) => {
+  // 画板指令总线（来自智能体/虚拟机，以及手绘记录）-> canvas WebView
+  useEffect(() => {
+    const unsubscribe = subscribeCanvas(cmd => {
+      if (canvasReadyRef.current) {
+        injectCanvas(`window.mlmCanvasCommand && window.mlmCanvasCommand(${JSON.stringify(cmd)})`)
+      }
+    })
+    return unsubscribe
+  }, [injectCanvas])
+
+  // 浏览器指令总线：智能体要求打开某个地址时，切到浏览器标签并加载
+  useEffect(() => {
+    const unsubscribe = subscribeBrowser(url => {
+      const normalized = normalizeBrowserUrl(url)
+      if (!normalized) return
+      setVisitedBrowser(true)
+      setBrowserUrl(normalized)
+      setBrowserTarget(normalized)
+      setMode('browser')
+    })
+    return unsubscribe
+  }, [])
+
+  // 终端页打开时，如果之前智能体请求过打开浏览器，直接进入浏览器标签
+  useEffect(() => {
+    const pending = takePendingBrowserRequest()
+    if (pending) {
+      const normalized = normalizeBrowserUrl(pending.url)
+      if (normalized) {
+        setVisitedBrowser(true)
+        setBrowserUrl(normalized)
+        setBrowserTarget(normalized)
+        setMode('browser')
+      }
+    }
+  }, [])
+
+  const onTermMessage = useCallback(async (event: any) => {
     let message: any
     try {
       message = JSON.parse(event.nativeEvent.data)
@@ -118,29 +183,58 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     if (message.type === 'resize' && message.cols && message.rows) {
       colsRef.current = message.cols
       rowsRef.current = message.rows
-      if (mode === 'linux') {
+      if (termMode === 'linux') {
         await writeVmShellInput(`stty rows ${message.rows} cols ${message.cols}\n`)
       }
       return
     }
     if (message.type === 'ready' && !startedRef.current) {
       startedRef.current = true
-      await startSession(mode)
+      await startSession(termMode)
     }
-  }, [mode, startSession])
+  }, [termMode, startSession])
 
-  const switchMode = useCallback(async (nextMode: SessionMode) => {
+  const onCanvasMessage = useCallback((event: any) => {
+    let message: any
+    try {
+      message = JSON.parse(event.nativeEvent.data)
+    } catch {
+      return
+    }
+    if (message.type === 'ready') {
+      canvasReadyRef.current = true
+      // 重放历史：切走再回来 / 页面重建后内容不丢
+      for (const cmd of getCanvasHistory()) {
+        injectCanvas(`window.mlmCanvasCommand && window.mlmCanvasCommand(${JSON.stringify(cmd)})`)
+      }
+    } else if (message.type === 'drawn' && message.cmd) {
+      pushCanvasCommand(message.cmd)
+    }
+  }, [injectCanvas])
+
+  const switchMode = useCallback((nextMode: SessionMode) => {
     if (nextMode === mode) return
-    setMode(nextMode)
-    setLine('')
-    // Remounting the WebView gives a fresh xterm (clean buffer + focus) instead
-    // of trying to reset a live one, which used to leave an unfocused terminal
-    // that swallowed every keystroke.
-    startedRef.current = false
-    setEpoch(value => value + 1)
-  }, [mode])
+    if (nextMode === 'agent' || nextMode === 'linux') {
+      setMode(nextMode)
+      if (nextMode !== termMode) {
+        setTermMode(nextMode)
+        setLine('')
+        // Remounting xterm gives a fresh buffer + focus for the new session.
+        startedRef.current = false
+        setEpoch(value => value + 1)
+      }
+      return
+    }
+    if (nextMode === 'canvas') {
+      setVisitedCanvas(true)
+      setMode('canvas')
+      return
+    }
+    setVisitedBrowser(true)
+    setMode('browser')
+  }, [mode, termMode])
 
-  const restart = useCallback(async () => {
+  const restartTerminal = useCallback(() => {
     startedRef.current = false
     setEpoch(value => value + 1)
   }, [])
@@ -152,86 +246,215 @@ export default function TerminalScreen({ navigation }: { navigation: any }) {
     await writeVmShellInput(`${text}\n`)
   }, [line, ready])
 
+  const submitBrowser = useCallback(() => {
+    const normalized = normalizeBrowserUrl(browserUrl)
+    if (!normalized) return
+    setBrowserUrl(normalized)
+    if (normalized === browserTarget) {
+      browserRef.current?.reload()
+    } else {
+      setBrowserTarget(normalized)
+    }
+  }, [browserUrl, browserTarget])
+
   const showLineInput = mode === 'agent'
+  const isTerminal = mode === 'agent' || mode === 'linux'
+
+  const modes: { value: SessionMode; label: string }[] = [
+    { value: 'agent', label: t.vm.terminalAgent },
+    { value: 'linux', label: t.vm.terminalLinux },
+    { value: 'canvas', label: t.vm.terminalCanvas },
+    { value: 'browser', label: t.vm.terminalBrowser },
+  ]
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: '#000' }]} edges={['bottom']}>
       <AppHeader title={t.vm.terminal} showBackButton onBackPress={() => navigation.goBack()} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
-      <View style={[styles.modeRow, { borderBottomColor: '#222' }]}>
-        {(['agent', 'linux'] as SessionMode[]).map(value => {
-          const active = mode === value
-          return (
-            <TouchableOpacity
-              key={value}
-              style={[
-                styles.modeChip,
-                { borderColor: active ? colors.primary : '#444', backgroundColor: active ? colors.primary : 'transparent' },
-              ]}
-              onPress={() => switchMode(value)}
-            >
-              <Text style={[styles.modeText, { color: active ? '#fff' : '#9aa0a6' }]}>
-                {value === 'agent' ? t.vm.terminalAgent : t.vm.terminalLinux}
-              </Text>
+        <View style={[styles.modeRow, { borderBottomColor: '#222' }]}>
+          {modes.map(item => {
+            const active = mode === item.value
+            return (
+              <TouchableOpacity
+                key={item.value}
+                style={[
+                  styles.modeChip,
+                  { borderColor: active ? colors.primary : '#444', backgroundColor: active ? colors.primary : 'transparent' },
+                ]}
+                onPress={() => switchMode(item.value)}
+              >
+                <Text style={[styles.modeText, { color: active ? '#fff' : '#9aa0a6' }]}>
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            )
+          })}
+          <View style={styles.modeSpacer} />
+          {isTerminal && (
+            <TouchableOpacity onPress={restartTerminal} style={styles.modeChip}>
+              <Text style={[styles.modeText, { color: colors.primary }]}>{t.vm.terminalRestart}</Text>
             </TouchableOpacity>
-          )
-        })}
-        <View style={styles.modeSpacer} />
-        <TouchableOpacity onPress={restart} style={styles.modeChip}>
-          <Text style={[styles.modeText, { color: colors.primary }]}>{t.vm.terminalRestart}</Text>
-        </TouchableOpacity>
-      </View>
+          )}
+        </View>
 
-      <View style={styles.termWrap}>
-        <WebView
-          key={`${mode}-${epoch}`}
-          ref={webRef}
-          source={{ uri: `file:///android_asset/terminal/index.html?cols=${cols}&rows=${rows}` }}
-          originWhitelist={['*']}
-          allowFileAccess
-          allowFileAccessFromFileURLs
-          allowUniversalAccessFromFileURLs
-          javaScriptEnabled
-          domStorageEnabled
-          onMessage={onMessage}
-          onLoadEnd={() => inject('window.mlmFocus && window.mlmFocus()')}
-          style={styles.web}
-          containerStyle={styles.web}
-        />
-        {!ready && (
-          <View style={styles.overlay} pointerEvents="none">
-            <ActivityIndicator color="#22c55e" />
-            <Text style={styles.overlayText}>{error || t.vm.terminalStarting}</Text>
+        <View style={styles.termWrap}>
+          {/* 终端：始终挂载，切到画板/浏览器时隐藏，pty 会话继续运行 */}
+          <View style={[StyleSheet.absoluteFill, { display: isTerminal ? 'flex' : 'none' }]}>
+            <WebView
+              key={`${termMode}-${epoch}`}
+              ref={termRef}
+              source={{ uri: `file:///android_asset/terminal/index.html?cols=${cols}&rows=${rows}` }}
+              originWhitelist={['*']}
+              allowFileAccess
+              allowFileAccessFromFileURLs
+              allowUniversalAccessFromFileURLs
+              javaScriptEnabled
+              domStorageEnabled
+              onMessage={onTermMessage}
+              onLoadEnd={() => injectTerm('window.mlmFocus && window.mlmFocus()')}
+              style={styles.web}
+              containerStyle={styles.web}
+            />
+            {!ready && (
+              <View style={styles.overlay} pointerEvents="none">
+                <ActivityIndicator color="#22c55e" />
+                <Text style={styles.overlayText}>{error || t.vm.terminalStarting}</Text>
+              </View>
+            )}
+          </View>
+
+          {/* 画板 */}
+          {visitedCanvas && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                { display: mode === 'canvas' ? 'flex' : 'none', backgroundColor: '#fff' },
+              ]}
+            >
+              <WebView
+                ref={canvasRef}
+                source={{ html: CANVAS_HTML }}
+                originWhitelist={['*']}
+                allowFileAccess
+                allowFileAccessFromFileURLs
+                allowUniversalAccessFromFileURLs
+                javaScriptEnabled
+                domStorageEnabled
+                onMessage={onCanvasMessage}
+                style={styles.web}
+                containerStyle={styles.web}
+              />
+            </View>
+          )}
+
+          {/* 浏览器 */}
+          {visitedBrowser && (
+            <View
+              style={[
+                styles.flex,
+                { display: mode === 'browser' ? 'flex' : 'none', backgroundColor: '#111' },
+              ]}
+            >
+              <View style={styles.browserBar}>
+                <TouchableOpacity
+                  style={styles.browserBtn}
+                  onPress={() => browserRef.current?.goBack()}
+                  disabled={!browserCanGoBack}
+                >
+                  <Text style={[styles.browserBtnText, { opacity: browserCanGoBack ? 1 : 0.35 }]}>‹</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.browserBtn}
+                  onPress={() => browserRef.current?.goForward()}
+                  disabled={!browserCanGoForward}
+                >
+                  <Text style={[styles.browserBtnText, { opacity: browserCanGoForward ? 1 : 0.35 }]}>›</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.browserBtn}
+                  onPress={() => browserRef.current?.reload()}
+                  disabled={!browserTarget}
+                >
+                  <Text style={styles.browserBtnText}>⟳</Text>
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.browserInput}
+                  value={browserUrl}
+                  onChangeText={setBrowserUrl}
+                  placeholder={t.vm.browserPlaceholder}
+                  placeholderTextColor="#777"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  returnKeyType="go"
+                  onSubmitEditing={submitBrowser}
+                />
+                <TouchableOpacity style={styles.browserGo} onPress={submitBrowser}>
+                  <Text style={styles.browserGoText}>{t.vm.browserGo}</Text>
+                </TouchableOpacity>
+              </View>
+              {browserLoading && (
+                <View style={styles.browserLoading}>
+                  <ActivityIndicator size="small" color="#22c55e" />
+                </View>
+              )}
+              {browserTarget ? (
+                <WebView
+                  ref={browserRef}
+                  source={{ uri: browserTarget }}
+                  originWhitelist={['*']}
+                  javaScriptEnabled
+                  domStorageEnabled
+                  allowsBackForwardNavigationGestures
+                  setSupportMultipleWindows={false}
+                  onLoadStart={() => setBrowserLoading(true)}
+                  onLoadEnd={() => setBrowserLoading(false)}
+                  onNavigationStateChange={(navState: any) => {
+                    setBrowserCanGoBack(!!navState.canGoBack)
+                    setBrowserCanGoForward(!!navState.canGoForward)
+                    if (navState.url && navState.url !== 'about:blank') {
+                      setBrowserUrl(prev => (prev === navState.url ? prev : navState.url))
+                    }
+                  }}
+                  style={styles.web}
+                  containerStyle={styles.web}
+                />
+              ) : (
+                <View style={styles.browserEmpty}>
+                  <Text style={styles.browserEmptyTitle}>{t.vm.browserEmptyTitle}</Text>
+                  <Text style={styles.browserEmptyText}>{t.vm.browserEmptyHint}</Text>
+                </View>
+              )}
+            </View>
+          )}
+        </View>
+
+        {showLineInput && (
+          <View style={[styles.inputRow, { borderTopColor: '#222' }]}>
+            <Text style={styles.prompt}>›</Text>
+            <TextInput
+              style={styles.input}
+              value={line}
+              onChangeText={setLine}
+              placeholder={t.vm.terminalLinePlaceholder}
+              placeholderTextColor="#666"
+              autoCapitalize="none"
+              autoCorrect={false}
+              multiline
+              blurOnSubmit={false}
+              onSubmitEditing={submitLine}
+              editable={ready}
+            />
+            <TouchableOpacity
+              style={[styles.sendBtn, { backgroundColor: ready ? '#22c55e' : '#333' }]}
+              onPress={submitLine}
+              disabled={!ready}
+            >
+              <Text style={styles.sendText}>↵</Text>
+            </TouchableOpacity>
           </View>
         )}
-      </View>
-
-      {showLineInput && (
-        <View style={[styles.inputRow, { borderTopColor: '#222' }]}>
-          <Text style={styles.prompt}>›</Text>
-          <TextInput
-            style={styles.input}
-            value={line}
-            onChangeText={setLine}
-            placeholder={t.vm.terminalLinePlaceholder}
-            placeholderTextColor="#666"
-            autoCapitalize="none"
-            autoCorrect={false}
-            multiline
-            blurOnSubmit={false}
-            onSubmitEditing={submitLine}
-            editable={ready}
-          />
-          <TouchableOpacity
-            style={[styles.sendBtn, { backgroundColor: ready ? '#22c55e' : '#333' }]}
-            onPress={submitLine}
-            disabled={!ready}
-          >
-            <Text style={styles.sendText}>↵</Text>
-          </TouchableOpacity>
-        </View>
-      )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   )
@@ -284,4 +507,43 @@ const styles = StyleSheet.create({
   },
   sendBtn: { width: 34, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   sendText: { color: '#000', fontSize: 15, fontWeight: '700' },
+  browserBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    backgroundColor: '#1b1b1b',
+    borderBottomWidth: 1,
+    borderBottomColor: '#2a2a2a',
+  },
+  browserBtn: { width: 28, height: 32, alignItems: 'center', justifyContent: 'center' },
+  browserBtnText: { color: '#e8eaed', fontSize: 20, fontWeight: '600' },
+  browserInput: {
+    flex: 1,
+    color: '#e8eaed',
+    backgroundColor: '#2a2a2a',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 13,
+  },
+  browserGo: {
+    backgroundColor: '#22c55e',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  browserGoText: { color: '#000', fontSize: 12, fontWeight: '700' },
+  browserLoading: {
+    position: 'absolute',
+    top: 52,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 5,
+  },
+  browserEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
+  browserEmptyTitle: { color: '#e8eaed', fontSize: 16, fontWeight: '600' },
+  browserEmptyText: { color: '#888', fontSize: 12, textAlign: 'center', lineHeight: 18 },
 })

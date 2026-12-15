@@ -1,0 +1,75 @@
+#!/bin/bash
+# mLm 设备能力桥 CLI（运行在虚拟机里）。
+#
+# 用法：
+#   mlm-device <command> [json-args]
+#   mlm-device battery.status
+#   mlm-device haptic.vibrate '{"duration_ms":200}'
+#   mlm-device location.get '{"timeout":"once"}'
+#   mlm-device sensor.read '{"sensor":"accelerometer"}'
+#   mlm-device camera.snap '{"camera_id":"0","path":"/root/.mlm/photo.jpg"}'
+#   mlm-device clipboard.set '{"text":"hello"}'
+#   mlm-device notify '{"title":"mLm","body":"任务完成"}'
+#   mlm-device canvas.clear
+#   mlm-device canvas.draw '{"type":"rect","x":100,"y":100,"w":400,"h":200,"color":"#e53935"}'
+#   mlm-device canvas.draw '{"type":"text","x":100,"y":400,"text":"你好","size":64}'
+#   mlm-device canvas.html '{"html":"<h1>Hello</h1>"}'
+#   mlm-device browser.open '{"url":"http://127.0.0.1:3000"}'
+#
+# 开关在 mLm App 的 设置 -> 设备能力 里；token 从 /root/.mlm/device.json 读取。
+set -u
+
+cfg=${MLM_DEVICE_CONFIG:-/root/.mlm/device.json}
+if [ ! -f "$cfg" ]; then
+    echo '{"ok":false,"error":"设备能力桥未启用：请在 mLm 设置里打开「设备能力」"}'
+    exit 1
+fi
+
+enabled=$(sed -n 's/.*"enabled": *\(true\|false\).*/\1/p' "$cfg" | head -n 1)
+token=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$cfg" | head -n 1)
+url=$(sed -n 's/.*"url": *"\([^"]*\)".*/\1/p' "$cfg" | head -n 1)
+
+if [ "$enabled" != "true" ]; then
+    echo '{"ok":false,"error":"设备能力桥已关闭：请在 mLm 设置里打开「设备能力」"}'
+    exit 1
+fi
+
+cmd=${1:-}
+if [ -z "$cmd" ]; then
+    echo "用法: mlm-device <command> [json-args]" >&2
+    echo "命令: device.info battery.status haptic.vibrate flash.on flash.off flash.toggle flash.status camera.list camera.snap location.get sensor.list sensor.read clipboard.get clipboard.set notify toast.show tts.speak tts.stop canvas.clear canvas.draw canvas.html browser.open" >&2
+    exit 2
+fi
+args=${2:-'{}'}
+case "$args" in
+    \{*|\[*) ;;
+    *) args="{\"value\":\"$args\"}" ;;
+esac
+
+hostport=${url#*://}
+hostport=${hostport%%/*}
+host=${hostport%%:*}
+port=${hostport##*:}
+if [ "$host" = "$hostport" ]; then port=8890; fi
+[ -z "$host" ] && host=127.0.0.1
+[ -z "$port" ] && port=8890
+
+body=$(printf '{"command":"%s","args":%s}' "$cmd" "$args")
+len=$(printf '%s' "$body" | wc -c | tr -d ' ')
+
+if ! exec 3<>"/dev/tcp/$host/$port" 2>/dev/null; then
+    echo "{\"ok\":false,\"error\":\"无法连接设备能力桥 $host:$port（App 是否在运行？）\"}"
+    exit 1
+fi
+
+printf 'POST /command HTTP/1.1\r\nHost: %s:%s\r\nContent-Type: application/json\r\nContent-Length: %s\r\nX-Mlm-Token: %s\r\nConnection: close\r\n\r\n%s' \
+    "$host" "$port" "$len" "$token" "$body" >&3
+resp=$(cat <&3)
+exec 3<&-
+exec 3>&-
+
+if [[ "$resp" == *$'\r\n\r\n'* ]]; then
+    printf '%s\n' "${resp#*$'\r\n\r\n'}"
+else
+    printf '%s\n' "$resp"
+fi

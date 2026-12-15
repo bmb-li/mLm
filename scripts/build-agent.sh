@@ -51,7 +51,9 @@ cp "$SRC"/src/*.c "$SRC"/src/*.h "$STAGE/src/"
 cp "$SRC"/Makefile "$STAGE/Makefile"
 [ -f "$SRC/README.md" ] && cp "$SRC/README.md" "$STAGE/README.md"
 [ -d "$SRC/plugins/hello" ] && cp -r "$SRC"/plugins/hello "$STAGE/plugins/"
-chmod 0755 "$DEST"
+# 设备能力桥 CLI（在 VM 里执行 mlm-device <command>，通过 127.0.0.1:8890 调手机硬件）
+cp "$ROOT/scripts/vm/mlm-device" "$STAGE/mlm-device"
+chmod 0755 "$DEST" "$STAGE/mlm-device"
 
 OUT_DIR="$ROOT/android/app/src/vmAssets/vm"
 mkdir -p "$OUT_DIR"

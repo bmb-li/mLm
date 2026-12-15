@@ -13,6 +13,7 @@ import CompletionParamsModal from '../components/CompletionParamsModal'
 import { useModelContext } from '../contexts/ModelContext'
 import { useLlm } from '../contexts/LlmContext'
 import ProviderManagerModal from '../components/ProviderManagerModal'
+import AgentModelPickerModal from '../components/AgentModelPickerModal'
 import ModeSwitcher from '../components/ModeSwitcher'
 import { useStoredCompletionParams, useStoredTTSParams } from '../hooks/useStoredSetting'
 import { useTtsEngine, useTtsAutoSpeak, useTtsSpeed, useTtsVoice, useStoredCustomModels } from '../hooks/useStoredSetting'
@@ -230,6 +231,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
   const { context, isModelReady, activeModelName, vocoderReady, loadModel } = useModelContext()
   const { client: llmClient, mode: llmMode, activeLabel: llmActiveLabel } = useLlm()
   const [showProviders, setShowProviders] = useState(false)
+  const [showAgentModel, setShowAgentModel] = useState(false)
   // A backend is usable when either a local model is loaded or a remote
   // provider is configured; agent mode is wired up later.
   // Local chat and agent conversations are separate histories: the agent keeps
@@ -1747,6 +1749,7 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
         activeModelName={activeModelName}
         onPress={() => navigation.navigate('ModelTab')}
         onManageProviders={() => setShowProviders(true)}
+        onOpenAgentModel={() => setShowAgentModel(true)}
         onOpenAgent={() => navigation.navigate('Vm')}
       />
       <KeyboardAvoidingView
@@ -2177,6 +2180,12 @@ export default function MainChatScreen({ navigation }: { navigation: any }) {
       />
 
       <ProviderManagerModal visible={showProviders} onClose={() => setShowProviders(false)} />
+      <AgentModelPickerModal
+        visible={showAgentModel}
+        onClose={() => setShowAgentModel(false)}
+        onManageProviders={() => setShowProviders(true)}
+        onOpenVm={() => navigation.navigate('Vm')}
+      />
     </SafeAreaView>
   )
 }

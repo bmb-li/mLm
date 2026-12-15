@@ -195,8 +195,8 @@ android {
         applicationId "com.mlmrn"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.0.0"
+        versionCode 16
+        versionName "1.1.0"
     }
     signingConfigs {
         debug {

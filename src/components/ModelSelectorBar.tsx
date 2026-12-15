@@ -10,6 +10,8 @@ type ModelSelectorBarProps = {
   onPress?: () => void
   /** Opens the provider manager; used when no remote provider exists yet. */
   onManageProviders?: () => void
+  /** Opens the agent model picker (local / remote model choice). */
+  onOpenAgentModel?: () => void
   /** Opens the VM screen (agent lifecycle). */
   onOpenAgent?: () => void
 }
@@ -18,6 +20,7 @@ export default function ModelSelectorBar({
   activeModelName,
   onPress,
   onManageProviders,
+  onOpenAgentModel,
   onOpenAgent,
 }: ModelSelectorBarProps) {
   const { theme } = useTheme()
@@ -28,6 +31,8 @@ export default function ModelSelectorBar({
     activeProvider,
     activeLabel,
     activeModelId,
+    agentBackend,
+    agentModel,
   } = useLlm()
   const colors = theme.colors
 
@@ -36,7 +41,11 @@ export default function ModelSelectorBar({
         ? t.llm.noProviders
         : `${activeProvider?.name || ''} · ${activeModelId || ''}`.replace(/\s·\s$/, ''))
     : mode === 'agent'
-      ? `${t.llm.modeAgent} · ${t.vm.title}`
+      ? (agentBackend === 'local'
+          ? `${t.llm.modeLocal} · ${activeModelName || t.llm.localUnavailable}`
+          : activeProvider
+            ? `${activeProvider.name} · ${agentModel}`
+            : t.llm.remoteUnavailable)
       : (activeLabel || activeModelName || t.chat.noModelSelected)
 
   const handleRowPress = () => {
@@ -45,7 +54,8 @@ export default function ModelSelectorBar({
       return
     }
     if (mode === 'agent') {
-      onOpenAgent?.()
+      if (onOpenAgentModel) onOpenAgentModel()
+      else onOpenAgent?.()
       return
     }
     onPress?.()
@@ -62,7 +72,7 @@ export default function ModelSelectorBar({
         style={styles.row}
         onPress={handleRowPress}
         activeOpacity={0.7}
-        disabled={!onPress && !onManageProviders && !onOpenAgent}
+        disabled={!onPress && !onManageProviders && !onOpenAgentModel && !onOpenAgent}
       >
         <View style={styles.content}>
           <Text style={[styles.label, { color: colors.textSecondary }]}>
@@ -75,7 +85,7 @@ export default function ModelSelectorBar({
             {displayName}
           </Text>
         </View>
-        {(onPress || onManageProviders || onOpenAgent) && (
+        {(onPress || onManageProviders || onOpenAgentModel || onOpenAgent) && (
           <Text style={[styles.chevron, { color: colors.textSecondary }]}>›</Text>
         )}
       </TouchableOpacity>

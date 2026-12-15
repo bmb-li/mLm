@@ -84,6 +84,38 @@ config.json），不想顺带把 App 的 stdio 进程也拉起来。
 
 - 智能体模式不再嵌入 zeroclaw 的 WebView dashboard，直接走 mLm 自己的聊天界面。
 - 工具调用轨迹放在 reasoning 面板；后续可以做成独立的工具卡片。
+- 智能体模式的模型栏显示当前实际使用模型（`本地 · <模型>` 或 `<提供商> · <模型>`），
+  点击打开 `AgentModelPickerModal`：
+  - 本地模型：列出 `LLMs/llm` 下的模型，点选会加载（如需）并切到 `agentBackend='local'`；
+  - 远程提供商：列出所有提供商，点进去看该提供商的全部模型（可搜索、可刷新），
+    选择后切到 `agentBackend='remote'`；不再需要先改提供商默认模型。
+  - 之前通过 `agentBackend` 选择的本地模型在重启后仍保留；没有提供商时默认本地。
+
+## 5.1 提供商模型列表（远程模式）
+
+- 提供商卡片显示模型数量，点卡片进入「模型列表」：全部模型 + 搜索 + 拉取模型列表，
+  点任意模型即设为当前模型并关闭。
+- 列表页/详情页的「拉取模型列表」会把结果写回 provider 并立即持久化；如果当前
+  选中的模型不在新列表里，`saveProvider` 会自动把它对齐到 `defaultModel` 或第一个
+  模型，所以聊天栏的显示会同步更新。
+- 编辑表单里的模型列表不再只显示前 12 个（可滚动 + 搜索），拉取后也会立即保存
+  正在编辑的已存在提供商（名称/密钥等其它草稿仍点保存才生效）。
+
+## 5.2 终端页的四个标签
+
+终端页（`TerminalScreen`）有 智能体 / Linux / 画板 / 浏览器 四个标签，终端 WebView
+切到其它标签时保持挂载（pty 会话不断），画板/浏览器按需挂载：
+
+- 画板：`src/services/display/canvasHtml.ts`（内联 HTML），1000×1600 逻辑坐标，手绘 + 智能体指令；
+  指令历史在 `src/services/display/displayBus.ts`（最近 300 条，重放恢复）。
+- 浏览器：内置 WebView 浏览器（地址栏/前进/后退/刷新，`normalizeBrowserUrl` 自动补
+  scheme）；智能体 `browser.open` 通过 displayBus 自动切标签并加载。
+
+## 5.3 设备能力
+
+见 [device-capabilities.md](device-capabilities.md)。设置 → 设备能力可开关桥
+（127.0.0.1:8890）并申请相机/定位/传感器/通知权限；VM 里用 `mlm-device`，智能体用
+内置 `device` 工具。
 
 ## 6. 已知限制
 

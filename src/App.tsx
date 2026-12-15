@@ -20,6 +20,7 @@ import { ModelProvider } from './contexts/ModelContext'
 import { LlmProvider } from './contexts/LlmContext'
 import { ServerProvider } from './contexts/ServerContext'
 import RootNavigator from './navigation/RootNavigator'
+import { bootstrapDeviceBridge } from './services/device/deviceBridge'
 
 toggleNativeLog(true)
 addNativeLogListener((level, text) => {
@@ -29,6 +30,13 @@ addNativeLogListener((level, text) => {
 })
 
 enableScreens()
+
+function DeviceBridgeBootstrap() {
+  React.useEffect(() => {
+    bootstrapDeviceBridge().catch(() => {})
+  }, [])
+  return null
+}
 
 function AppContent() {
   const { theme } = useTheme()
@@ -73,6 +81,7 @@ function App() {
         <ModelProvider>
           <ServerProvider>
             <LlmProvider>
+              <DeviceBridgeBootstrap />
               <AppContent />
             </LlmProvider>
           </ServerProvider>

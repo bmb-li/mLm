@@ -647,6 +647,11 @@ export type TranslationStrings = {
     remoteUnavailable: string
     manageProviders: string
     presets: string
+    searchModel: string
+    noModelsFetched: string
+    selected: string
+    defaultModel: string
+    refreshModels: string
   }
   vm: {
     title: string
@@ -685,5 +690,46 @@ export type TranslationStrings = {
     terminalLinux: string
     terminalStartFailed: string
     terminalLinePlaceholder: string
+    terminalCanvas: string
+    terminalBrowser: string
+    browserPlaceholder: string
+    browserGo: string
+    browserEmptyTitle: string
+    browserEmptyHint: string
+  }
+  device: {
+    title: string
+    desc: string
+    enable: string
+    running: string
+    stopped: string
+    cliHint: string
+    permissions: string
+    granted: string
+    notGranted: string
+    none: string
+    grant: string
+    hardware: string
+    hardwareSummary: string
+    requestFail: string
+    caps: {
+      device: string
+      battery: string
+      vibrate: string
+      torch: string
+      camera: string
+      location: string
+      sensor: string
+      clipboard: string
+      notify: string
+      speech: string
+      display: string
+    }
+    perms: {
+      camera: string
+      location: string
+      bodySensors: string
+      notifications: string
+    }
   }
 }

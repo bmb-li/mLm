@@ -28,6 +28,12 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     @Volatile
     private var agentPiped: Boolean = false
 
+    /** startAgentStdio 必须串行：并发调用会各起一个 proot，事件重复。 */
+    private val agentStartLock = Any()
+
+    /** 解包 agent 资产也要串行，避免两个 gzip 同时写同一个目录。 */
+    private val agentAssetsLock = Any()
+
     companion object {
         const val EVENT_PROGRESS = "VmInstallProgress"
         const val EVENT_AGENT_STDOUT = "VmAgentStdout"
@@ -227,75 +233,77 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startAgentStdio(command: String, promise: Promise) {
         Thread {
-            try {
-                if (!paths.isInstalled()) {
-                    promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
-                    return@Thread
-                }
-                if (agentProcess?.isAlive == true && agentPiped) {
+            synchronized(agentStartLock) {
+                try {
+                    if (!paths.isInstalled()) {
+                        promise.reject("VM_NOT_INSTALLED", "VM rootfs is not installed yet")
+                        return@Thread
+                    }
+                    if (agentProcess?.isAlive == true && agentPiped) {
+                        promise.resolve(
+                            Arguments.createMap().apply {
+                                putBoolean("running", true)
+                                putInt("pid", 0)
+                            },
+                        )
+                        return@Thread
+                    }
+                    // A previously started instance (e.g. gateway mode) owns the
+                    // config state and is not wired to our pipes: replace it.
+                    agentProcess?.let { old ->
+                        old.destroy()
+                        if (!old.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                            old.destroyForcibly()
+                        }
+                    }
+                    agentProcess = null
+                    agentPiped = false
+
+                    clearStaleAgentLocks()
+                    VmForegroundService.start(reactContext, "Agent is running")
+                    val process = runner.startWithPipes(command, paths.agentLog)
+                    agentProcess = process
+                    agentPiped = true
+
+                    Thread {
+                        try {
+                            java.io.BufferedReader(java.io.InputStreamReader(process.inputStream)).use { reader ->
+                                var line = reader.readLine()
+                                while (line != null) {
+                                    reactContext.emitDeviceEvent(
+                                        EVENT_AGENT_STDOUT,
+                                        Arguments.createMap().apply { putString("data", line) },
+                                    )
+                                    line = reader.readLine()
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            // stdout 到 EOF：进程退出了。被 stopDetached 主动停掉时
+                            // agentPiped 已清空，所以不会误报。
+                            if (agentPiped && agentProcess === process) {
+                                agentPiped = false
+                                agentProcess = null
+                                VmForegroundService.stop(reactContext)
+                                reactContext.emitDeviceEvent(
+                                    EVENT_AGENT_EXIT,
+                                    Arguments.createMap().apply { putBoolean("running", false) },
+                                )
+                            }
+                        }
+                    }.apply { isDaemon = true }.start()
+
                     promise.resolve(
                         Arguments.createMap().apply {
                             putBoolean("running", true)
-                            putInt("pid", 0)
+                            putInt("pid", pidOf(process))
                         },
                     )
-                    return@Thread
+                } catch (error: Throwable) {
+                    VmForegroundService.stop(reactContext)
+                    promise.reject("VM_AGENT_START_FAILED", error.message ?: "start failed", error)
                 }
-                // A previously started instance (e.g. gateway mode) owns the
-                // config state and is not wired to our pipes: replace it.
-                agentProcess?.let { old ->
-                    old.destroy()
-                    if (!old.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
-                        old.destroyForcibly()
-                    }
                 }
-                agentProcess = null
-                agentPiped = false
-
-                clearStaleAgentLocks()
-                VmForegroundService.start(reactContext, "Agent is running")
-                val process = runner.startWithPipes(command, paths.agentLog)
-                agentProcess = process
-                agentPiped = true
-
-                Thread {
-                    try {
-                        java.io.BufferedReader(java.io.InputStreamReader(process.inputStream)).use { reader ->
-                            var line = reader.readLine()
-                            while (line != null) {
-                                reactContext.emitDeviceEvent(
-                                    EVENT_AGENT_STDOUT,
-                                    Arguments.createMap().apply { putString("data", line) },
-                                )
-                                line = reader.readLine()
-                            }
-                        }
-                    } catch (_: Throwable) {
-                    } finally {
-                        // stdout 到 EOF：进程退出了。被 stopDetached 主动停掉时
-                        // agentPiped 已清空，所以不会误报。
-                        if (agentPiped && agentProcess === process) {
-                            agentPiped = false
-                            agentProcess = null
-                            VmForegroundService.stop(reactContext)
-                            reactContext.emitDeviceEvent(
-                                EVENT_AGENT_EXIT,
-                                Arguments.createMap().apply { putBoolean("running", false) },
-                            )
-                        }
-                    }
-                }.apply { isDaemon = true }.start()
-
-                promise.resolve(
-                    Arguments.createMap().apply {
-                        putBoolean("running", true)
-                        putInt("pid", pidOf(process))
-                    },
-                )
-            } catch (error: Throwable) {
-                VmForegroundService.stop(reactContext)
-                promise.reject("VM_AGENT_START_FAILED", error.message ?: "start failed", error)
-            }
         }.start()
     }
 
@@ -486,39 +494,57 @@ class VmModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun installAgentAssets(force: Boolean, promise: Promise) {
         Thread {
-            try {
-                val target = File(paths.rootfs, "root/.mlm/agent")
-                target.mkdirs()
-                val binary = File(target, "mlm-agent")
-                // 同一个 APK 版本内只解包一次：智能体会改自己的 src/，
-                // 每次启动都覆盖会把它的改动抹掉。升级 APK 后才重新下发。
-                val marker = File(target, ".apk-version")
-                val version = appVersionCode()
-                if (!force && binary.exists() && marker.exists() && marker.readText().trim() == version) {
-                    binary.setExecutable(true, false)
-                    promise.resolve(true)
-                    return@Thread
-                }
-                val stream = try {
-                    reactContext.assets.open("vm/agent.tgz")
-                } catch (_: Throwable) {
-                    promise.resolve(false)
-                    return@Thread
-                }
-                stream.use { raw ->
-                    java.io.BufferedInputStream(raw, 128 * 1024).use { buffered ->
-                        java.util.zip.GZIPInputStream(buffered, 128 * 1024).use { gzip ->
-                            TarExtractor.extract(gzip, target)
+            synchronized(agentAssetsLock) {
+                try {
+                    val target = File(paths.rootfs, "root/.mlm/agent")
+                    target.mkdirs()
+                    val binary = File(target, "mlm-agent")
+                    // 同一个 APK 版本内只解包一次：智能体会改自己的 src/，
+                    // 每次启动都覆盖会把它的改动抹掉。升级 APK 后才重新下发。
+                    val marker = File(target, ".apk-version")
+                    val version = appVersionCode()
+                    if (!force && binary.exists() && marker.exists() && marker.readText().trim() == version) {
+                        binary.setExecutable(true, false)
+                        installDeviceCli(target)
+                        promise.resolve(true)
+                        return@Thread
+                    }
+                    val stream = try {
+                        reactContext.assets.open("vm/agent.tgz")
+                    } catch (_: Throwable) {
+                        promise.resolve(false)
+                        return@Thread
+                    }
+                    stream.use { raw ->
+                        java.io.BufferedInputStream(raw, 128 * 1024).use { buffered ->
+                            java.util.zip.GZIPInputStream(buffered, 128 * 1024).use { gzip ->
+                                TarExtractor.extract(gzip, target)
+                            }
                         }
                     }
+                    binary.setExecutable(true, false)
+                    installDeviceCli(target)
+                    marker.writeText(version)
+                    promise.resolve(binary.exists())
+                } catch (error: Throwable) {
+                    promise.reject("VM_AGENT_ASSETS_FAILED", error.message, error)
                 }
-                binary.setExecutable(true, false)
-                marker.writeText(version)
-                promise.resolve(binary.exists())
-            } catch (error: Throwable) {
-                promise.reject("VM_AGENT_ASSETS_FAILED", error.message, error)
-            }
+                }
         }.start()
+    }
+
+    /** 把设备能力桥 CLI 装进 guest 的 /usr/local/bin（PATH 里有它）。 */
+    private fun installDeviceCli(agentDir: File) {
+        try {
+            val src = File(agentDir, "mlm-device")
+            if (!src.exists()) return
+            src.setExecutable(true, false)
+            val dest = File(paths.rootfs, "usr/local/bin/mlm-device")
+            dest.parentFile?.mkdirs()
+            src.copyTo(dest, overwrite = true)
+            dest.setExecutable(true, false)
+        } catch (_: Throwable) {
+        }
     }
 
     /** 当前 APK 的 versionCode（老系统没有 longVersionCode）。 */

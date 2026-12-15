@@ -21,7 +21,14 @@ export async function isAgentInstalled(): Promise<boolean> {
  * 同一个 APK 版本内只解包一次（智能体会改自己的 src/，反复覆盖会抹掉改动）；
  * `force` 用于开发时强制刷新。
  */
-export async function ensureAgentInstalled(force = false): Promise<boolean> {
-  if (!(await isAgentInstalled())) return false
-  return installAgentAssets(force)
+let tail: Promise<unknown> = Promise.resolve()
+
+export function ensureAgentInstalled(force = false): Promise<boolean> {
+  // 解包走 native 的锁，但这里也排队，省得同一个 APK 反复读 tgz。
+  const next = tail.then(async () => {
+    if (!(await isAgentInstalled())) return false
+    return installAgentAssets(force)
+  })
+  tail = next.catch(() => {})
+  return next
 }

@@ -16,17 +16,21 @@ import {
   type AgentSettings,
 } from '../services/agent/agentSettings'
 import {
+  applyFetchedModels,
   createLocalClient,
   createRemoteClient,
+  fetchProviderModels,
   loadProviders,
   loadSelection,
   providerCapabilities,
+  reconcileSelectionForProvider,
   removeProvider as removeProviderFromList,
   resolveModel,
   saveProviders,
   saveSelection,
   upsertProvider,
   DEFAULT_SELECTION,
+  type FetchModelsResult,
   type LlmClient,
   type LlmSelection,
   type RemoteProvider,
@@ -50,11 +54,17 @@ export interface LlmState {
   /** Model id the agent will request from mLm's server. */
   agentModel: string
   setAgentBackend: (backend: 'local' | 'remote') => Promise<void>
+  /** Pick the local llama.rn model for the agent (keeps agent mode). */
+  selectAgentLocal: () => Promise<void>
+  /** Pick a remote provider (and model) for the agent (keeps agent mode). */
+  selectAgentProvider: (providerId: string, model?: string) => Promise<void>
   setMode: (mode: SelectionMode) => Promise<void>
   selectProvider: (providerId: string, model?: string) => Promise<void>
   selectModel: (model: string) => Promise<void>
   saveProvider: (provider: RemoteProvider) => Promise<void>
   deleteProvider: (providerId: string) => Promise<void>
+  /** Fetch `/models` for a saved provider and persist the refreshed list. */
+  refreshProviderModels: (providerId: string) => Promise<FetchModelsResult>
   reload: () => Promise<void>
 }
 
@@ -72,6 +82,8 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   const mlmAgentRef = useRef<ReturnType<typeof createMlmAgentClient> | null>(null)
   const selectionRef = useRef(selection)
   selectionRef.current = selection
+  const providersRef = useRef(providers)
+  providersRef.current = providers
 
   const applySelection = useCallback(async (next: LlmSelection) => {
     setSelection(next)
@@ -133,7 +145,7 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     })
   }, [selection, activeProvider, context, activeModelName, multimodalSupport, agentSettings])
 
-  const agentBackend: 'local' | 'remote' = selection.agentBackend || 'remote'
+  const agentBackend: 'local' | 'remote' = selection.agentBackend || (activeProvider ? 'remote' : 'local')
 
   /** Model id the agent should use, following the agent backend setting. */
   const agentModel = useMemo(() => {
@@ -145,6 +157,22 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
 
   const setAgentBackend = useCallback(async (backend: 'local' | 'remote') => {
     await applySelection({ ...selectionRef.current, agentBackend: backend })
+  }, [applySelection])
+
+  const selectAgentLocal = useCallback(async () => {
+    await applySelection({ ...selectionRef.current, agentBackend: 'local' })
+  }, [applySelection])
+
+  const selectAgentProvider = useCallback(async (providerId: string, model?: string) => {
+    const provider = providersRef.current.find(p => p.id === providerId) || providersRef.current[0]
+    if (!provider) return
+    const current = selectionRef.current
+    await applySelection({
+      ...current,
+      agentBackend: 'remote',
+      providerId: provider.id,
+      model: model || resolveModel(provider, { ...current, providerId: provider.id }),
+    })
   }, [applySelection])
 
   // Switching to agent mode is the user's "boot the VM" gesture: make sure the
@@ -188,13 +216,17 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   }, [applySelection, providers])
 
   const selectProvider = useCallback(async (providerId: string, model?: string) => {
-    const provider = providers.find(p => p.id === providerId)
-    await applySelection({
-      mode: 'remote',
-      providerId,
-      model: model || (provider ? resolveModel(provider, { mode: 'remote', providerId }) : undefined),
-    })
-  }, [applySelection, providers])
+    const current = selectionRef.current
+    const provider = providersRef.current.find(p => p.id === providerId)
+    const nextModel = model || (provider ? resolveModel(provider, { ...current, providerId }) : undefined)
+    // Picking a provider while the agent is active keeps agent mode and just
+    // switches the agent's backend to that remote provider.
+    if (current.mode === 'agent') {
+      await applySelection({ ...current, agentBackend: 'remote', providerId, model: nextModel })
+      return
+    }
+    await applySelection({ mode: 'remote', providerId, model: nextModel })
+  }, [applySelection])
 
   const selectModel = useCallback(async (model: string) => {
     const current = selectionRef.current
@@ -202,19 +234,60 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
   }, [applySelection])
 
   const saveProvider = useCallback(async (provider: RemoteProvider) => {
-    const next = upsertProvider(providers, provider)
+    const existing = providersRef.current
+    const isNew = !existing.some(p => p.id === provider.id)
+    // Keep the saved default inside the model list so the bar never shows a stale id.
+    const models = Array.from(new Set((provider.models || []).filter(Boolean)))
+    const normalized: RemoteProvider = {
+      ...provider,
+      models,
+      defaultModel:
+        provider.defaultModel && (!models.length || models.includes(provider.defaultModel))
+          ? provider.defaultModel
+          : models[0],
+    }
+    const next = upsertProvider(existing, normalized)
+    providersRef.current = next
     setProviders(next)
     await saveProviders(next)
-    // Auto-select a freshly added provider so "远程" always has a target.
+
     const current = selectionRef.current
-    if (!current.providerId || current.providerId === provider.id) {
+    if (!current.providerId && isNew) {
+      // Auto-select the first provider so a mode has a target, but never pull
+      // local/agent mode over to remote just because a provider was saved.
       await applySelection({
-        mode: 'remote',
-        providerId: provider.id,
-        model: resolveModel(provider, { mode: 'remote', providerId: provider.id }),
+        ...current,
+        providerId: normalized.id,
+        model: current.model || resolveModel(normalized, current),
       })
+      return
     }
-  }, [providers, applySelection])
+    // Editing the active provider and changing its default model: follow the
+    // new default so the chat's selector bar updates after Save/fetch.
+    const previous = existing.find(p => p.id === normalized.id)
+    if (
+      current.providerId === normalized.id &&
+      previous &&
+      previous.defaultModel !== normalized.defaultModel &&
+      normalized.defaultModel
+    ) {
+      await applySelection({ ...current, model: normalized.defaultModel })
+      return
+    }
+    // Editing the active provider: if its model list changed, drop a pinned
+    // model that disappeared so the selector bar updates immediately.
+    const reconciled = reconcileSelectionForProvider(current, normalized)
+    if (reconciled) await applySelection(reconciled)
+  }, [applySelection])
+
+  const refreshProviderModels = useCallback(async (providerId: string): Promise<FetchModelsResult> => {
+    const provider = providersRef.current.find(p => p.id === providerId)
+    if (!provider) return { models: [], error: 'provider not found' }
+    const result = await fetchProviderModels(provider)
+    if (result.error) return result
+    await saveProvider(applyFetchedModels(provider, result.models))
+    return result
+  }, [saveProvider])
 
   const deleteProvider = useCallback(async (providerId: string) => {
     const next = removeProviderFromList(providers, providerId)
@@ -250,8 +323,8 @@ export function LlmProvider({ children }: { children: React.ReactNode }) {
     <LlmContext.Provider value={{
       ready, mode: selection.mode, selection, client, providers, activeProvider,
       activeModelId, activeLabel,
-      agentBackend, agentModel, setAgentBackend,
-      setMode, selectProvider, selectModel, saveProvider, deleteProvider, reload,
+      agentBackend, agentModel, setAgentBackend, selectAgentLocal, selectAgentProvider,
+      setMode, selectProvider, selectModel, saveProvider, deleteProvider, refreshProviderModels, reload,
     }}>
       {children}
     </LlmContext.Provider>

@@ -1,5 +1,8 @@
 import {
+  applyFetchedModels,
   createProviderId,
+  pickDefaultModel,
+  reconcileSelectionForProvider,
   loadProviders,
   loadSelection,
   maskApiKey,
@@ -77,6 +80,33 @@ describe('resolveModel', () => {
     expect(resolveModel(provider({ defaultModel: 'd' }), { mode: 'remote' })).toBe('d')
     expect(resolveModel(provider(), { mode: 'remote' })).toBe('deepseek-chat')
     expect(resolveModel(null, { mode: 'remote' })).toBe('default')
+  })
+})
+
+describe('模型列表刷新', () => {
+  it('保留仍然存在的默认模型，否则回退到第一个', () => {
+    expect(pickDefaultModel(['a', 'b'], 'b')).toBe('b')
+    expect(pickDefaultModel(['a', 'b'], 'gone')).toBe('a')
+    expect(pickDefaultModel([], 'x')).toBe('x')
+  })
+
+  it('applyFetchedModels 去重并修正默认模型', () => {
+    const next = applyFetchedModels(
+      provider({ models: ['old'], defaultModel: 'old' }),
+      ['new1', 'new2', 'new1'],
+    )
+    expect(next.models).toEqual(['new1', 'new2'])
+    expect(next.defaultModel).toBe('new1')
+  })
+
+  it('选中的模型消失时修正 selection，仍在列表里则不动', () => {
+    const updated = provider({ models: ['a', 'b'], defaultModel: 'a' })
+    expect(
+      reconcileSelectionForProvider({ mode: 'remote', providerId: 'p1', model: 'gone' }, updated),
+    ).toMatchObject({ model: 'a' })
+    expect(
+      reconcileSelectionForProvider({ mode: 'remote', providerId: 'p1', model: 'b' }, updated),
+    ).toBeNull()
   })
 })
 

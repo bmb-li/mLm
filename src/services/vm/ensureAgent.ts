@@ -25,6 +25,7 @@ import {
   writeVmFile,
 } from './VmBridge'
 import { AGENT_CONFIG_GUEST_PATH, ensureAgentInstalled } from './agentAssets'
+import { syncDeviceBridgeToGuest } from '../device/deviceBridge'
 
 /** agent 通过它调用本机模型；这是 loopback，不会暴露到局域网。 */
 export const MLM_ENDPOINT = 'http://127.0.0.1:8889/v1/chat/completions'
@@ -66,7 +67,19 @@ export async function writeAgentConfig(model: string): Promise<boolean> {
   return true
 }
 
-export async function ensureAgentRunning(model: string): Promise<EnsureAgentResult> {
+/**
+ * 串行化：切模式时 effect 会因为 server.isRunning / 模型变化连续触发，
+ * 并发进入会各起一个 proot（事件重复、内存翻倍）。
+ */
+let tail: Promise<unknown> = Promise.resolve()
+
+export function ensureAgentRunning(model: string): Promise<EnsureAgentResult> {
+  const next = tail.then(() => startAgent(model))
+  tail = next.catch(() => {})
+  return next
+}
+
+async function startAgent(model: string): Promise<EnsureAgentResult> {
   if (!isVmSupported()) {
     return { started: false, running: false, reason: 'unsupported' }
   }
@@ -88,6 +101,8 @@ export async function ensureAgentRunning(model: string): Promise<EnsureAgentResu
       }
     }
 
+    // 把设备能力桥的开关/token 同步到 guest，智能体和 mlm-device CLI 才读得到
+    await syncDeviceBridgeToGuest().catch(() => {})
     const changed = await writeAgentConfig(model)
     if (changed && status.agentRunning) {
       // 运行中的进程已经把旧配置读进内存，换配置要重启（只停管道进程，

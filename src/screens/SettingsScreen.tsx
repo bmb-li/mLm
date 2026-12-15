@@ -7,6 +7,7 @@ import type { Language } from '../i18n/types'
 import AppHeader from '../components/AppHeader'
 import SettingsSection from '../components/SettingsSection'
 import ProviderManagerModal from '../components/ProviderManagerModal'
+import DeviceCapabilitiesSection from '../components/DeviceCapabilitiesSection'
 import { useLlm } from '../contexts/LlmContext'
 import { BuildInfo, getBackendDevicesInfo } from '../../modules/llama.rn/src'
 import { LLAMA_RN_VERSION } from '../utils/backendVersion'
@@ -166,6 +167,8 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
             <Text style={{ color: colors.textSecondary, fontSize: 20 }}>›</Text>
           </TouchableOpacity>
         </SettingsSection>
+
+        <DeviceCapabilitiesSection />
 
         <SettingsSection title={t.llm.providers}>
           <TouchableOpacity
@@ -419,7 +422,7 @@ export default function SettingsScreen({ navigation }: { navigation: any }) {
                   {t.settings.version}
                 </Text>
                 <Text style={[styles.settingDescription, { color: colors.textSecondary }]}>
-                  {`mLm 1.0.0 (llama.rn v${LLAMA_RN_VERSION} b${BuildInfo.number})`}
+                  {`mLm 1.1.0 (llama.rn v${LLAMA_RN_VERSION} b${BuildInfo.number})`}
                 </Text>
               </View>
             </View>

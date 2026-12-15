@@ -153,6 +153,45 @@ export function resolveModel(
   return selection.model || provider?.defaultModel || provider?.models?.[0] || 'default'
 }
 
+/** Pick the default model after a refresh: keep the old one if it still exists. */
+export function pickDefaultModel(models: string[], current?: string): string | undefined {
+  const known = models.filter(Boolean)
+  if (current && known.includes(current)) return current
+  return known[0] || current
+}
+
+/**
+ * Apply a fresh `/models` result to a provider. Keeps the current default when
+ * it is still offered, otherwise falls back to the first returned model.
+ */
+export function applyFetchedModels(
+  provider: RemoteProvider,
+  models: string[],
+): RemoteProvider {
+  const unique = Array.from(new Set(models.filter(Boolean)))
+  return {
+    ...provider,
+    models: unique,
+    defaultModel: pickDefaultModel(unique, provider.defaultModel),
+  }
+}
+
+/**
+ * If the provider's model list changed and the pinned selection points at a
+ * model that no longer exists, return the corrected selection. Returns null
+ * when nothing needs to change.
+ */
+export function reconcileSelectionForProvider(
+  selection: LlmSelection,
+  provider: RemoteProvider,
+): LlmSelection | null {
+  if (selection.providerId !== provider.id) return null
+  const known = provider.models || []
+  const next = pickDefaultModel(known, selection.model || provider.defaultModel)
+  if (!next || next === selection.model) return null
+  return { ...selection, model: next }
+}
+
 export interface FetchModelsResult {
   models: string[]
   error?: string

@@ -43,6 +43,11 @@ Without it the build still succeeds but "虚拟机" reports missing assets.
 - 运行时由 `VmModule.installAgentAssets()` 解包到 `/root/.mlm/agent`
 - 通信是 stdio 管道（`--stdio`），**不占端口**；8889 仍是给局域网用的推理服务
 - 细节见 `docs/mlm-agent.md`
+- 终端页有 智能体 / Linux / 画板 / 浏览器 四个标签；画板是 `src/services/display/canvasHtml.ts`
+- 设备能力桥（手机硬件给 VM/智能体）：`DeviceCapabilityModule.kt` + `src/services/device/`，
+  只监听 127.0.0.1:8890，token 写在 VM 的 `/root/.mlm/device.json`；VM 里用 `mlm-device`，
+  智能体用 `device` 工具；Android 清单里新增了 CAMERA / LOCATION / BODY_SENSORS / VIBRATE 权限。
+  细节见 `docs/device-capabilities.md`
 
 ### Debug APK (safe workflow, no C++ build from source)
 
