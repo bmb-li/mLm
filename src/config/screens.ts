@@ -6,6 +6,7 @@ import TextCompletionScreen from '../screens/TextCompletionScreen'
 import ParallelDecodingScreen from '../screens/ParallelDecodingScreen'
 import EmbeddingScreen from '../screens/EmbeddingScreen'
 import StressTestScreen from '../screens/StressTestScreen'
+import StructuredOutputScreen from '../screens/StructuredOutputScreen'
 import type {
   ExampleRouteName,
   ExampleScreenDefinition,
@@ -24,6 +25,7 @@ const SCREEN_COMPONENTS: Record<
   TTS: TTSScreen,
   Bench: BenchScreen,
   StressTest: StressTestScreen,
+  StructuredOutput: StructuredOutputScreen,
 }
 
 export const EXAMPLE_SCREENS: ExampleScreenDefinition[] =

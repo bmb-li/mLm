@@ -51,4 +51,10 @@ export const EXAMPLE_SCREEN_METADATA: Array<
     homeLabel: 'Stress Test',
     emoji: '🔥',
   },
+  {
+    routeName: 'StructuredOutput',
+    title: 'Structured Output (JSON Schema)',
+    homeLabel: 'Structured Output',
+    emoji: '🧾',
+  },
 ]

@@ -75,6 +75,7 @@ export const DEFAULT_CONTEXT_PARAMS: ContextParams = {
   n_parallel: 1,
   ctx_shift: false,
   flash_attn_type: 'auto',
+  lazy_mode: 'auto',
   cache_type_k: 'f16',
   cache_type_v: 'f16',
   kv_unified: false,

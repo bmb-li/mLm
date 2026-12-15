@@ -19,6 +19,7 @@ import BenchScreen from '../screens/BenchScreen'
 import StressTestScreen from '../screens/StressTestScreen'
 import MTPSpeculativeScreen from '../screens/MTPSpeculativeScreen'
 import DecisionScreen from '../screens/DecisionScreen'
+import StructuredOutputScreen from '../screens/StructuredOutputScreen'
 import type { RootStackParamList } from '../types/navigation'
 
 const Stack = createNativeStackNavigator<RootStackParamList>()
@@ -102,6 +103,11 @@ export default function RootNavigator() {
         name="Decision"
         component={DecisionScreen}
         options={{ title: 'Decision Models' }}
+      />
+      <Stack.Screen
+        name="StructuredOutput"
+        component={StructuredOutputScreen}
+        options={{ title: 'Structured Output' }}
       />
       <Stack.Screen
         name="ServerLogs"

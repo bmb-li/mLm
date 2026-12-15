@@ -10,6 +10,7 @@ export type ExampleRouteName =
   | 'TTS'
   | 'Bench'
   | 'StressTest'
+  | 'StructuredOutput'
 
 export interface ExampleScreenDefinition {
   routeName: ExampleRouteName

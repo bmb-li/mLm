@@ -13,6 +13,7 @@ describe('example screen registry', () => {
       'TTS',
       'Bench',
       'StressTest',
+      'StructuredOutput',
     ])
   })
 

@@ -589,6 +589,16 @@ export default function ContextParamsModal({
         placeholder="auto"
       />
 
+      {/* Lazy weight loading (llama.rn 0.13.0) */}
+      <ParameterMenu
+        label={t.params.lazyMode}
+        description={t.params.lazyModeDesc}
+        value={params.lazy_mode}
+        options={['auto', 'on', 'off']}
+        onSelect={(value) => updateParam('lazy_mode', value)}
+        placeholder="auto"
+      />
+
       {/* Cache Type K */}
       <ParameterMenu
         label={t.params.cacheTypeK}

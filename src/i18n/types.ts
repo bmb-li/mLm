@@ -313,6 +313,8 @@ export type TranslationStrings = {
     ctxShiftDesc: string
     flashAttn: string
     flashAttnDesc: string
+    lazyMode: string
+    lazyModeDesc: string
     cacheTypeK: string
     cacheTypeKDesc: string
     cacheTypeV: string
@@ -439,6 +441,19 @@ export type TranslationStrings = {
     // MTP Speculative
     mtpSpeculative: string
     mtpSpeculativeDesc: string
+    // Structured Output
+    structuredOutput: string
+    structuredOutputDesc: string
+    structuredPromptLabel: string
+    structuredSchemaLabel: string
+    structuredGenerate: string
+    structuredGenerating: string
+    structuredParsedLabel: string
+    structuredRawLabel: string
+    structuredParsedEmpty: string
+    structuredRawEmpty: string
+    structuredSchemaInvalid: string
+    structuredNoModel: string
     // Decision Models
     decision: string
     decisionDesc: string
@@ -580,6 +595,7 @@ export type TranslationStrings = {
     noMultimodalSupport: string
     noImageSupport: string
     noAudioSupport: string
+    noVideoSupport: string
     maxImageTokensPlaceholder: string
     noParallelMode: string
     noStateFiles: string

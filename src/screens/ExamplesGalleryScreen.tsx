@@ -30,6 +30,9 @@ const EXAMPLE_SCREENS = [
   { routeName: 'StressTest', labelKey: 'stressTest', descKey: 'stressTestDesc' as const },
   { routeName: 'MTPSpeculative', labelKey: 'mtpSpeculative', descKey: 'mtpSpeculativeDesc' as const },
   { routeName: 'Decision', labelKey: 'decision', descKey: 'decisionDesc' as const },
+  { routeName: 'Multimodal', labelKey: 'multimodal', descKey: 'multimodalDesc' as const },
+  { routeName: 'ToolCalling', labelKey: 'toolCalls', descKey: 'toolCallsDesc' as const },
+  { routeName: 'StructuredOutput', labelKey: 'structuredOutput', descKey: 'structuredOutputDesc' as const },
 ]
 
 function formatBytes(bytes: number) {

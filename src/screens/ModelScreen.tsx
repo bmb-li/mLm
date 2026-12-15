@@ -58,6 +58,11 @@ export default function ModelScreen() {
   const [infoVis, setInfoVis] = useState(false)
   const [infoTitle, setInfoTitle] = useState('')
   const [infoItems, setInfoItems] = useState<Array<{ k: string; v: string }>>([])
+  // Model metadata can span several GGUFs (backbone + mmproj/codec/MTP draft);
+  // one entry per file, shown side by side like the llama.rn example app.
+  const [infoFiles, setInfoFiles] = useState<
+    Array<{ name: string; items: Array<{ k: string; v: string }> }>
+  >([])
   const [showCtx, setShowCtx] = useState(false)
   const [ctxParams, setCtxParams] = useState<ContextParams | null>(null)
   const [renameVis, setRenameVis] = useState(false)
@@ -312,12 +317,46 @@ export default function ModelScreen() {
     }
   }
 
-  const showInfo = useCallback(async (p: string, n: string) => {
+  const clean = (p?: string) => (p || '').replace(/^file:\/\//, '')
+
+  const loadInfoItems = async (p: string) => {
+    const info: any = await loadLlamaModelInfo(p)
+    const items: Array<{ k: string; v: string }> = []
+    for (const [k, v] of Object.entries(info)) items.push({ k, v: fmt(v) })
+    return items
+  }
+
+  const showInfo = useCallback(async (model: CustomModel) => {
+    const files = [
+      { name: 'Model', path: clean(model.localPath) },
+      ...(model.mmprojLocalPath
+        ? [{ name: 'MMProj', path: clean(model.mmprojLocalPath) }]
+        : []),
+      ...(model.vocoderLocalPath
+        ? [{ name: 'Codec', path: clean(model.vocoderLocalPath) }]
+        : []),
+      ...(model.mtpAssistantLocalPath
+        ? [{ name: 'MTP draft', path: clean(model.mtpAssistantLocalPath) }]
+        : []),
+    ].filter(f => f.path)
+
     try {
-      const info: any = await loadLlamaModelInfo(p)
-      const items: Array<{ k: string; v: string }> = []
-      for (const [k, v] of Object.entries(info)) items.push({ k, v: fmt(v) })
-      setInfoTitle(n); setInfoItems(items); setInfoVis(true)
+      setInfoTitle(model.id)
+      const loaded = await Promise.all(
+        files.map(async f => {
+          try {
+            return { name: f.name, items: await loadInfoItems(f.path) }
+          } catch (e: any) {
+            return {
+              name: f.name,
+              items: [{ k: 'error', v: e?.message ?? String(e) }],
+            }
+          }
+        }),
+      )
+      setInfoFiles(loaded)
+      setInfoItems(loaded[0]?.items ?? [])
+      setInfoVis(true)
     } catch (e: any) { Alert.alert(t.common.error, e.message) }
   }, [t])
 
@@ -637,7 +676,7 @@ export default function ModelScreen() {
                 {model.audioEnabled && <View style={[s.tag, { backgroundColor: c.primary + '20', marginLeft: 4 }]}><Text style={[s.tagTxt, { color: c.primary }]}>音频</Text></View>}
               </View>
               <View style={s.acts}>
-                <TouchableOpacity style={[s.btn, { borderColor: c.primary }]} onPress={() => showInfo(model.localPath || '', model.id)}>
+                <TouchableOpacity style={[s.btn, { borderColor: c.primary }]} onPress={() => showInfo(model)}>
                   <Text style={[s.btnTxt, { color: c.primary }]}>{t.models.info}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[s.btn, { borderColor: c.textSecondary }]} onPress={() => handleRenameOpen(model)}>
@@ -938,7 +977,28 @@ export default function ModelScreen() {
             </View>
             <Text style={[s.infoTitle, { color: c.primary }]}>{infoTitle}</Text>
             <ScrollView style={{ maxHeight: 400 }}>
-              {infoItems.map(item => (
+              {infoFiles.length > 1 &&
+                infoFiles.map(group => (
+                  <View key={group.name}>
+                    <View style={[s.fileHdr, { backgroundColor: c.card, borderLeftColor: c.primary }]}>
+                      <Text style={[s.fileHdrTxt, { color: c.primary }]}>
+                        {`${group.name} · ${group.items.length}`}
+                      </Text>
+                    </View>
+                    {group.items.map(item => (
+                      <View key={`${group.name}-${item.k}`} style={[s.infoRow, { backgroundColor: c.card }]}>
+                        <View style={s.infoLabelRow}>
+                          <Text style={[s.infoLabel, { color: c.text }]}>{item.k}</Text>
+                          <TouchableOpacity style={[s.copyBtn, { backgroundColor: c.primary }]} onPress={() => Clipboard.setString(item.v)}>
+                            <Text style={s.copyBtnTxt}>{t.models.copy}</Text>
+                          </TouchableOpacity>
+                        </View>
+                        <Text style={[s.infoVal, { color: c.textSecondary }]} selectable>{item.v}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+              {infoFiles.length <= 1 && infoItems.map(item => (
                 <View key={item.k} style={[s.infoRow, { backgroundColor: c.card }]}>
                   <View style={s.infoLabelRow}>
                     <Text style={[s.infoLabel, { color: c.text }]}>{item.k}</Text>
@@ -1104,6 +1164,14 @@ const s = StyleSheet.create({
   modalHdr: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 12, borderBottomWidth: 1, marginBottom: 8 },
   modalTtl: { fontSize: 18, fontWeight: '700' },
   infoTitle: { fontSize: 15, fontWeight: '600', marginBottom: 12 },
+  fileHdr: {
+    borderLeftWidth: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+    marginTop: 4,
+  },
+  fileHdrTxt: { fontSize: 14, fontWeight: '700' },
   infoRow: { borderRadius: 8, padding: 12, marginBottom: 10 },
   infoLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   infoLabel: { fontSize: 14, fontWeight: '600', flex: 1 },

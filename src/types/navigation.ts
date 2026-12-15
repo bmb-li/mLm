@@ -21,6 +21,7 @@ export type RootStackParamList = {
   StressTest: undefined
   MTPSpeculative: undefined
   Decision: undefined
+  StructuredOutput: undefined
   ExamplesGallery: undefined
   ServerLogs: undefined
   APISetup: undefined
