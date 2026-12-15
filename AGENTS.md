@@ -347,6 +347,7 @@ git diff <旧tag> <新tag> -- vendor/llama.cpp/ggml/src/ggml-hexagon/
 | rc.11 | 无（llama.cpp b12292）| 否（可复用 rc.9 的 skel）|
 | rc.12 | IDL 无变化，**但 `htp-ops.h` 新增 `HTP_OP_SSM_SCAN` / `HTP_OP_TIMESTEP_EMBEDDING` 及 Q5_0/IQ2_XXS/NVFP4 类型** | **是**（枚举平移）|
 | rc.13 | IDL 无变化，**但 `htp-ops.h` 新增 `HTP_TYPE_F8_E4M3`、`HTP_OP_MUL_MAT_NX_GLU` / `HTP_OP_MUL_ID`、`HTP_TENSOR_LOWERED_F16`**；htp 后端 118 个文件重写 | **是** |
+| **0.13.0** | IDL 无变化，**但 `htp-ops.h` 新增 `HTP_OP_RMS_NORM_MUL_GLU` / `HTP_OP_DSV4_HC_COMB`**（b13151）；htp 后端 46 个文件改动 | **是** |
 
 **⚠️ 升级 llama.rn 后必须重新编译 skel**：skel 固件与主机后端 IDL 强耦合，每次 llama.cpp sync 都可能改 IDL。若 HTP 卡 80%，先 `git diff <旧tag> <新tag> -- vendor/llama.cpp/ggml/src/ggml-hexagon/htp/htp_iface.idl`，有变更就必须重建 skel。
 
